@@ -1,3 +1,5 @@
+import 'dart:developer' as developer;
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
@@ -30,8 +32,34 @@ class AuthRepository {
     );
   }
 
+  /// google_sign_in 7.x requires initialize() to complete before any other
+  /// call. Runs it once; a failed attempt is forgotten so the next can retry.
+  Future<void> _ensureGoogleInitialized() async {
+    final init = _googleSignInInit ??= _googleSignIn.initialize(
+      serverClientId: AppConfig.webClientId,
+    );
+    try {
+      await init;
+    } catch (_) {
+      _googleSignInInit = null;
+      rethrow;
+    }
+  }
+
+  /// Signs out of Firebase, then best-effort out of Google. The Google half
+  /// only clears the remembered account choice, so neither a failure nor a
+  /// hang there may keep the caller from navigating to Login.
   Future<void> signOut() async {
     await _auth.signOut();
+    try {
+      await _signOutOfGoogle().timeout(const Duration(seconds: 3));
+    } catch (e) {
+      developer.log('Google sign-out failed: $e', name: 'GiftQuest');
+    }
+  }
+
+  Future<void> _signOutOfGoogle() async {
+    await _ensureGoogleInitialized();
     await _googleSignIn.signOut();
   }
 
@@ -42,10 +70,7 @@ class AuthRepository {
   /// Signs in with Google via Credential Manager (Android/iOS) and exchanges
   /// the ID token for a Firebase credential.
   Future<UserCredential> signInWithGoogle() async {
-    _googleSignInInit ??= _googleSignIn.initialize(
-      serverClientId: AppConfig.webClientId,
-    );
-    await _googleSignInInit;
+    await _ensureGoogleInitialized();
 
     final GoogleSignInAccount account = await _googleSignIn.authenticate();
     final String? idToken = account.authentication.idToken;

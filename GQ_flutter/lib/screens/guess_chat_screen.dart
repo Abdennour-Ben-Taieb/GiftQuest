@@ -5,6 +5,7 @@ import '../config/game_config.dart';
 import '../models/chat_message.dart';
 import '../providers/guess_chat_providers.dart';
 import '../utils/date_format.dart';
+import '../widgets/wish_unavailable.dart';
 import 'reveal_screen.dart';
 
 class GuessChatScreen extends ConsumerStatefulWidget {
@@ -39,11 +40,22 @@ class _GuessChatScreenState extends ConsumerState<GuessChatScreen> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final text = _inputController.text.trim();
     if (text.isEmpty) return;
-    ref.read(guessChatControllerProvider(_args).notifier).sendGuess(text);
+    if (ref.read(guessChatControllerProvider(_args)).isLoading) return;
+
     _inputController.clear();
+    final error = await ref
+        .read(guessChatControllerProvider(_args).notifier)
+        .sendGuess(text);
+    if (error == null || !mounted) return;
+
+    // The guess didn't count — put it back so it can be resent as-is.
+    _inputController.text = text;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(error)));
   }
 
   void _goToReveal() {
@@ -66,6 +78,18 @@ class _GuessChatScreenState extends ConsumerState<GuessChatScreen> {
     final state = ref.watch(guessChatControllerProvider(_args));
     final label = widget.wishLabel ?? 'this wish';
     final createdAt = state.item?.createdAt;
+
+    final loadFailure = state.loadFailure;
+    if (loadFailure != null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(label)),
+        body: WishUnavailable(
+          failure: loadFailure,
+          onRetry: () => ref.invalidate(guessChatControllerProvider(_args)),
+          onBack: () => Navigator.of(context).pop(),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(

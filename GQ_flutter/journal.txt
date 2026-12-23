@@ -4,6 +4,73 @@ docs/GiftQuest_UI_Mockups.pdf" task. Newest entries at the bottom... actually ne
 top so it's readable without scrolling. Keep entries brief.
 
 ===============================================================================
+2026-12-23 — Groq models replaced (old ones retired, guesses got a 404)
+===============================================================================
+
+Greeting now uses openai/gpt-oss-20b and guesses use openai/gpt-oss-120b, with
+request settings for reasoning models; details in DEV_LOG.md.
+flutter analyze: no issues. APK not built, no live Groq call made.
+
+To test by hand:
+- Open a wish: the greeting comes from the AI. The local fallback starts
+  "Welcome! There's a secret wish waiting"; seeing it means the call failed.
+- Wrong guesses get short, in-character replies that don't name the gift.
+- A correct guess still ends the game as a win (the new model has to reply
+  with CORRECT_GUESS, as the prompt asks).
+
+===============================================================================
+2026-12-23 — Assessment fixes: auth, sign-out, AI failures, locks, errors
+===============================================================================
+
+Fixed the five requested groups from docs/assessment.md; details in DEV_LOG.md.
+Follow-up: date picker no longer breaks on a past unlock date; price accepts a
+decimal comma and rejects NaN/Infinity.
+flutter analyze: no issues. Debug APK build: succeeded (2026-12-23 22:02).
+Not run on a device.
+
+To test by hand:
+- Accounts: sign in as A, open the partner tab, sign out, sign in as B without
+  restarting. B must never see A's name, share code or wishes. Then back to A.
+- Sign-out: from the avatar menu and from Settings, with an email account that
+  has never used Google, with a Google account, and in airplane mode.
+- Chat: go offline mid-game and send a guess. Expect a snackbar, unchanged
+  N/5 and the text back in the input; reconnect and resend it.
+- Chat: open a wish with no Groq key or no AI access. Expect a local greeting.
+- Chat: press back while the greeting or an answer is loading. No errors.
+- Finish a game (win and lose), then reopen it from Home: right outcome shown.
+- Add wish: "on a set date" with no date must not save.
+- Edit a wish whose unlock date has passed and tap the date: the picker opens
+  on today.
+- Price "12,5" saves as 12.50; "NaN" and "Infinity" show the price error.
+- Edit a saved "manually" wish: "Reveal now" works, then disappears, and the
+  partner can guess the wish. Not shown on new or already revealed wishes.
+- Home: with reads denied by rules, both tabs show the error state; "try
+  again" recovers once access is back.
+- Delete a wish while the partner has the list open, then open it from there
+  (chat and reveal). Expect "wish not found" if it is already gone.
+- Airplane mode: save, delete and reveal each stop spinning after ~15s with a
+  message. Reconnect and check there are no duplicates.
+
+===============================================================================
+2026-09-30 — Project assessment (read-only)
+===============================================================================
+
+General health review of GQ_flutter against the UI spec and the Kotlin app.
+Report: docs/assessment.md. It has an executive summary, findings by area,
+a top-10 action list, and a list of open decisions.
+- No code, config or rules changes. `flutter analyze` → no issues. The app
+  was not run, and there were no git operations. DEV_LOG.md was deliberately
+  not touched (the task allowed only this entry and the report).
+- Headline issues: no firestore.rules for the current schema (the repo copy in
+  GQ_kotlin is the stale couples/invites model); Groq key compiled into the
+  client; 5-guess cap resets when you leave the chat and failed AI calls use up
+  guesses; auth-scoped providers don't react to account switches; "manual"
+  wishes can never be unlocked; release config not done (appId, signing,
+  label, account deletion, FCM parity).
+- 13 open decisions are listed for the user at the end of the report. Don't
+  resolve them without asking.
+
+===============================================================================
 2026-09-01 — Session 3: Add/Edit Wish follow-up (required fields, currency)
 ===============================================================================
 

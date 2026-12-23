@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -65,6 +67,7 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
 
   String? _categoryError;
   String? _priceError;
+  String? _dateError;
 
   /// New wishes start with category/price genuinely blank, forcing a
   /// conscious choice. Wishes saved before category/price were required
@@ -99,7 +102,21 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
   late final String? _existingPhotoUrl = widget.existing?.photoUrl;
 
   bool _saving = false;
+  bool _deleting = false;
+  bool _revealing = false;
   bool _uploadingPhoto = false;
+
+  bool get _busy => _saving || _deleting || _revealing;
+
+  /// Whether "Reveal now" applies. Based on the *saved* visibility, since the
+  /// button acts on the stored wish, not on unsaved form changes.
+  late bool _canReveal =
+      widget.existing?.visibility == GiftVisibility.manual &&
+      !widget.existing!.revealedManually;
+
+  /// Firestore writes only complete once the server confirms them, so while
+  /// offline they never do. Stop waiting after this long.
+  static const _writeTimeout = Duration(seconds: 15);
 
   @override
   void dispose() {
@@ -119,95 +136,198 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
   }
 
   Future<void> _pickUnlockDate() async {
+    final now = DateTime.now();
+    final current = _unlockAt;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _unlockAt ?? DateTime.now(),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 365 * 3)),
+      // The picker asserts that initialDate isn't before firstDate, which a
+      // wish that has already unlocked would violate.
+      initialDate: current == null || current.isBefore(now) ? now : current,
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365 * 3)),
     );
-    if (picked != null) setState(() => _unlockAt = picked);
+    if (picked != null) {
+      setState(() {
+        _unlockAt = picked;
+        _dateError = null;
+      });
+    }
   }
 
-  /// Returns the parsed price, or null if the price field is invalid.
+  /// Returns the parsed price, or null if any field is invalid.
   double? _validate() {
     final categoryValid = _category != null && _category!.isNotEmpty;
     final priceText = _priceController.text.trim();
-    final price = double.tryParse(priceText);
-    final priceValid = priceText.isNotEmpty && price != null && price >= 0;
+    // Accept a decimal comma: "12,5" means 12.5.
+    final price = double.tryParse(priceText.replaceAll(',', '.'));
+    // tryParse also accepts "NaN" and "Infinity".
+    final priceValid = price != null && price.isFinite && price >= 0;
+    // An onDate wish without a date would stay locked forever.
+    final dateValid =
+        _visibility != GiftVisibility.onDate || _unlockAt != null;
 
     setState(() {
       _categoryError = categoryValid ? null : 'Pick a category';
       _priceError = priceValid ? null : 'Enter a price (0 if unknown)';
+      _dateError = dateValid ? null : 'Pick a date';
     });
 
-    return priceValid ? price : null;
+    return categoryValid && priceValid && dateValid ? price : null;
+  }
+
+  /// Runs one Firestore write, reporting any failure in a snackbar. Returns
+  /// whether it was confirmed. Uses a messenger captured up front so the
+  /// message still appears if the user has left the screen meanwhile.
+  Future<bool> _tryWrite(
+    ScaffoldMessengerState messenger,
+    Future<void> Function() write, {
+    required String failureMessage,
+  }) async {
+    try {
+      await write().timeout(_writeTimeout);
+      return true;
+    } on TimeoutException {
+      // Not a definite failure: Firestore keeps the write queued.
+      _showMessage(
+        messenger,
+        'No response yet — this may still go through once you\'re online. '
+        'Check your list before trying again.',
+      );
+      return false;
+    } catch (e) {
+      developer.log('Wish write failed: $e', name: 'GiftQuest');
+      _showMessage(messenger, failureMessage);
+      return false;
+    }
+  }
+
+  void _showMessage(ScaffoldMessengerState messenger, String text) {
+    if (!messenger.mounted) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// The signed-in uid, or null after telling the user they're signed out.
+  String? _requireUid(ScaffoldMessengerState messenger) {
+    final uid = ref.read(firebaseAuthProvider).currentUser?.uid;
+    if (uid == null) {
+      _showMessage(messenger, "You're signed out. Log in and try again.");
+    }
+    return uid;
   }
 
   Future<void> _save() async {
     final title = _titleController.text.trim();
-    if (title.isEmpty || _saving) return;
+    if (title.isEmpty || _busy) return;
 
     final price = _validate();
     if (price == null) return;
 
-    setState(() => _saving = true);
-    final uid = ref.read(firebaseAuthProvider).currentUser?.uid;
+    final messenger = ScaffoldMessenger.of(context);
+    final uid = _requireUid(messenger);
     if (uid == null) return;
+    final repo = ref.read(giftsRepositoryProvider);
+
+    // Everything the write needs is read before the first await: the
+    // controllers are disposed if the user leaves during the photo upload.
+    final category = _category!;
+    final currency = _currency;
+    final link = _linkController.text.trim();
+    final hint = _hintController.text.trim();
+    final visibility = _visibility;
+    final existing = widget.existing;
+    final unlockAt = visibility == GiftVisibility.onDate ? _unlockAt : null;
+
+    setState(() => _saving = true);
 
     // Upload a freshly-picked photo, but never let a failed upload wipe out
     // a photo that was already saved — fall back to the existing URL.
     var photoUrl = _existingPhotoUrl;
+    var photoFailed = false;
     if (_newPhoto != null) {
       setState(() => _uploadingPhoto = true);
       final uploaded = await CloudinaryService().uploadImage(_newPhoto!);
-      if (uploaded != null) photoUrl = uploaded;
+      if (uploaded != null) {
+        photoUrl = uploaded;
+      } else {
+        photoFailed = true;
+      }
       if (mounted) setState(() => _uploadingPhoto = false);
     }
 
-    final repo = ref.read(giftsRepositoryProvider);
-    final existing = widget.existing;
-    final unlockAt = _visibility == GiftVisibility.onDate ? _unlockAt : null;
-
-    try {
+    final saved = await _tryWrite(messenger, () {
       if (existing == null) {
-        await repo.addGift(
+        return repo.addGift(
           userId: uid,
           title: title,
-          category: _category!,
+          category: category,
           price: price,
-          currency: _currency,
-          link: _linkController.text.trim(),
-          hint: _hintController.text.trim(),
+          currency: currency,
+          link: link,
+          hint: hint,
           photoUrl: photoUrl,
-          visibility: _visibility,
+          visibility: visibility,
           unlockAt: unlockAt,
         );
       } else {
-        await repo.updateGift(
+        return repo.updateGift(
           userId: uid,
           giftId: existing.id,
           title: title,
-          category: _category!,
+          category: category,
           price: price,
-          currency: _currency,
-          link: _linkController.text.trim(),
-          hint: _hintController.text.trim(),
+          currency: currency,
+          link: link,
+          hint: hint,
           photoUrl: photoUrl,
-          visibility: _visibility,
+          visibility: visibility,
           unlockAt: unlockAt,
         );
       }
-      if (mounted) Navigator.of(context).pop();
-    } finally {
-      if (mounted) setState(() => _saving = false);
+    }, failureMessage: "Couldn't save your wish. Try again.");
+
+    if (saved && photoFailed) {
+      _showMessage(messenger, "Wish saved, but the photo didn't upload.");
     }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (saved) Navigator.of(context).pop();
+  }
+
+  /// Unlocks a saved `manual` wish for the partner. Stays on the screen so
+  /// unsaved edits in the form aren't lost.
+  Future<void> _revealNow() async {
+    final existing = widget.existing;
+    if (existing == null || _busy) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final uid = _requireUid(messenger);
+    if (uid == null) return;
+    final repo = ref.read(giftsRepositoryProvider);
+
+    setState(() => _revealing = true);
+    final revealed = await _tryWrite(
+      messenger,
+      () => repo.revealNow(userId: uid, giftId: existing.id),
+      failureMessage: "Couldn't reveal this wish. Try again.",
+    );
+    if (revealed) {
+      _showMessage(messenger, 'Revealed — your partner can guess it now.');
+    }
+    if (!mounted) return;
+    setState(() {
+      _revealing = false;
+      if (revealed) _canReveal = false;
+    });
   }
 
   Future<void> _delete() async {
     final existing = widget.existing;
-    if (existing == null) return;
-    final uid = ref.read(firebaseAuthProvider).currentUser?.uid;
+    if (existing == null || _busy) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final uid = _requireUid(messenger);
     if (uid == null) return;
+    final repo = ref.read(giftsRepositoryProvider);
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -229,13 +349,17 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
-    await ref.read(giftsRepositoryProvider).deleteGift(
-          userId: uid,
-          giftId: existing.id,
-        );
-    if (mounted) Navigator.of(context).pop();
+    setState(() => _deleting = true);
+    final deleted = await _tryWrite(
+      messenger,
+      () => repo.deleteGift(userId: uid, giftId: existing.id),
+      failureMessage: "Couldn't delete your wish. Try again.",
+    );
+    if (!mounted) return;
+    setState(() => _deleting = false);
+    if (deleted) Navigator.of(context).pop();
   }
 
   ImageProvider? get _photoImage {
@@ -372,13 +496,25 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
                   onTap: _pickUnlockDate,
                   borderRadius: BorderRadius.circular(28),
                   child: InputDecorator(
-                    decoration: const InputDecoration(labelText: 'Unlocks on'),
+                    decoration: InputDecoration(
+                      labelText: 'Unlocks on',
+                      errorText: _dateError,
+                    ),
                     child: Text(
                       _unlockAt != null
                           ? formatShortDate(_unlockAt!)
                           : 'Choose a date',
                     ),
                   ),
+                ),
+              ],
+              if (_canReveal && _visibility == GiftVisibility.manual) ...[
+                const SizedBox(height: 12),
+                StickerButton(
+                  label: 'Reveal now',
+                  onPressed: _busy ? null : _revealNow,
+                  isLoading: _revealing,
+                  variant: StickerButtonVariant.secondary,
                 ),
               ],
               const SizedBox(height: 28),
@@ -392,14 +528,17 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
               ],
               StickerButton(
                 label: 'save wish',
-                onPressed: _titleController.text.trim().isEmpty ? null : _save,
+                onPressed: _titleController.text.trim().isEmpty || _busy
+                    ? null
+                    : _save,
                 isLoading: _saving,
               ),
               if (isEditing) ...[
                 const SizedBox(height: 12),
                 StickerButton(
                   label: 'delete wish',
-                  onPressed: _delete,
+                  onPressed: _busy ? null : _delete,
+                  isLoading: _deleting,
                   variant: StickerButtonVariant.outline,
                 ),
               ],

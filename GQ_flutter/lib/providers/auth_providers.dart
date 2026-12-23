@@ -39,6 +39,19 @@ final authStateChangesProvider = StreamProvider<User?>((ref) {
   return ref.watch(authRepositoryProvider).authStateChanges();
 });
 
+/// The signed-in user's uid, or null when signed out. Anything scoped to the
+/// current account must watch this rather than [firebaseAuthProvider], which
+/// is a singleton that never notifies when the account changes.
+final currentUidProvider = Provider<String?>((ref) {
+  final authState = ref.watch(authStateChangesProvider);
+  // Before the first event, use what FirebaseAuth already knows so a cold
+  // start with a signed-in user doesn't flash through a signed-out state.
+  if (!authState.hasValue) {
+    return ref.watch(firebaseAuthProvider).currentUser?.uid;
+  }
+  return authState.value?.uid;
+});
+
 /// Mirrors the Kotlin app's LoginUiState / SignUpUiState.
 class AuthFormState {
   const AuthFormState({this.loading = false, this.error});

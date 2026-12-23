@@ -20,11 +20,16 @@ void main() async {
   );
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Riverpod pauses providers nobody is listening to. Keep the auth stream
+    // live for the whole app, so an account switch made while no signed-in
+    // screen is mounted is already known when Home opens.
+    ref.listen(currentUidProvider, (_, _) {});
+
     return MaterialApp(
       title: 'GiftQuest',
       theme: buildAppTheme(),

@@ -7,6 +7,7 @@ import '../providers/guess_chat_providers.dart';
 import '../providers/user_providers.dart';
 import '../theme.dart';
 import '../widgets/sticker.dart';
+import '../widgets/wish_unavailable.dart';
 import 'home_screen.dart';
 
 /// Shows the outcome of a finished guessing game. Deliberately re-derives
@@ -48,6 +49,20 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(guessChatControllerProvider(widget.args));
     final item = state.item;
+
+    final loadFailure = state.loadFailure;
+    if (loadFailure != null) {
+      return Scaffold(
+        body: SafeArea(
+          child: WishUnavailable(
+            failure: loadFailure,
+            onRetry: () =>
+                ref.invalidate(guessChatControllerProvider(widget.args)),
+            onBack: _backToHome,
+          ),
+        ),
+      );
+    }
 
     if (item == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));

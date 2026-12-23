@@ -143,16 +143,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   Expanded(
                     child: _tab == 0
                         ? _MyWishesList(uid: uid, partnerName: partnerName)
-                        : (partnerUid == null
+                        : (partnerUid != null
+                              ? _PartnerList(
+                                  partnerUid: partnerUid,
+                                  isPaired: isPaired,
+                                )
+                              // Until the profile has loaded we don't know
+                              // whether there's a partner, so don't offer to
+                              // pair yet.
+                              : myProfileAsync.hasValue
                               ? const Padding(
                                   padding: EdgeInsets.all(24),
                                   child: SingleChildScrollView(
                                     child: PairingPanel(),
                                   ),
                                 )
-                              : _PartnerList(
-                                  partnerUid: partnerUid,
-                                  isPaired: isPaired,
+                              : myProfileAsync.isLoading
+                              ? const _SkeletonList()
+                              : _ErrorState(
+                                  onRetry: () => ref.invalidate(
+                                    userProfileStreamProvider(uid),
+                                  ),
                                 )),
                   ),
                 ],
@@ -256,6 +267,14 @@ class _MyWishesList extends ConsumerWidget {
     if (giftsAsync.isLoading || resultsAsync.isLoading) {
       return const _SkeletonList();
     }
+    if (giftsAsync.hasError || resultsAsync.hasError) {
+      return _ErrorState(
+        onRetry: () {
+          ref.invalidate(giftsStreamProvider(uid));
+          ref.invalidate(myOwnGameResultsProvider);
+        },
+      );
+    }
 
     final gifts = giftsAsync.value ?? const <Gift>[];
     final results = resultsAsync.value ?? const <GameResult>[];
@@ -352,6 +371,14 @@ class _PartnerList extends ConsumerWidget {
 
     if (giftsAsync.isLoading || resultsAsync.isLoading) {
       return const _SkeletonList();
+    }
+    if (giftsAsync.hasError || resultsAsync.hasError) {
+      return _ErrorState(
+        onRetry: () {
+          ref.invalidate(giftsStreamProvider(partnerUid));
+          ref.invalidate(gameResultsForOwnerProvider(partnerUid));
+        },
+      );
     }
 
     final gifts = giftsAsync.value ?? const <Gift>[];
@@ -569,14 +596,33 @@ class _IconSquare extends StatelessWidget {
   }
 }
 
+class _ErrorState extends StatelessWidget {
+  const _ErrorState({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return _EmptyState(
+      icon: Icons.cloud_off_outlined,
+      headline: "couldn't load wishes",
+      body: 'Check your connection and try again.',
+      actionLabel: 'try again',
+      onAction: onRetry,
+    );
+  }
+}
+
 class _EmptyState extends StatelessWidget {
   const _EmptyState({
+    this.icon = Icons.card_giftcard_outlined,
     required this.headline,
     required this.body,
     this.actionLabel,
     this.onAction,
   });
 
+  final IconData icon;
   final String headline;
   final String body;
   final String? actionLabel;
@@ -600,7 +646,7 @@ class _EmptyState extends StatelessWidget {
                 border: Border.all(color: scheme.outlineVariant, width: 2),
               ),
               child: Icon(
-                Icons.card_giftcard_outlined,
+                icon,
                 size: 36,
                 color: scheme.onSurfaceVariant,
               ),

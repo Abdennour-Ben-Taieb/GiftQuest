@@ -4,6 +4,7 @@ import '../models/game_result.dart';
 import '../repositories/game_results_repository.dart';
 import '../repositories/pairing_repository.dart';
 import 'auth_providers.dart';
+import 'stream_retry.dart';
 
 final gameResultsRepositoryProvider = Provider<GameResultsRepository>((ref) {
   return GameResultsRepository(firestore: ref.watch(firestoreProvider));
@@ -16,32 +17,38 @@ final pairingRepositoryProvider = Provider<PairingRepository>((ref) {
   );
 });
 
-/// The signed-in user's own share code, generating one on first read.
-final myShareCodeProvider = FutureProvider<String>((ref) async {
-  final uid = ref.watch(firebaseAuthProvider).currentUser?.uid;
-  if (uid == null) return '';
+final _shareCodeProvider = FutureProvider.family<String, String>((ref, uid) {
   return ref.watch(pairingRepositoryProvider).ensureMyShareCode(uid);
+});
+
+/// The signed-in user's own share code, generating one on first read. Keyed
+/// by uid underneath so a new account never sees the previous user's code
+/// while its own is loading.
+final myShareCodeProvider = Provider<AsyncValue<String>>((ref) {
+  final uid = ref.watch(currentUidProvider);
+  if (uid == null) return const AsyncData('');
+  return ref.watch(_shareCodeProvider(uid));
 });
 
 /// Everything the signed-in user has played against [itemOwnerId]'s gifts —
 /// keyed by itemId on the Home grid to badge guessed/not-started.
 final gameResultsForOwnerProvider =
     StreamProvider.family<List<GameResult>, String>((ref, itemOwnerId) {
-  final guesserUid = ref.watch(firebaseAuthProvider).currentUser?.uid;
+  final guesserUid = ref.watch(currentUidProvider);
   if (guesserUid == null) return Stream.value(const []);
   return ref.watch(gameResultsRepositoryProvider).streamResults(
         itemOwnerId: itemOwnerId,
         guesserUid: guesserUid,
       );
-});
+}, retry: quickRetry);
 
 /// Every result recorded against the signed-in user's own gifts (any
 /// guesser) — used to badge their own Home list with "guessed by X"/"gifted".
 final myOwnGameResultsProvider = StreamProvider<List<GameResult>>((ref) {
-  final uid = ref.watch(firebaseAuthProvider).currentUser?.uid;
+  final uid = ref.watch(currentUidProvider);
   if (uid == null) return Stream.value(const []);
   return ref.watch(gameResultsRepositoryProvider).streamAllResultsForOwner(uid);
-});
+}, retry: quickRetry);
 
 class PairingActionState {
   const PairingActionState({this.loading = false, this.error});

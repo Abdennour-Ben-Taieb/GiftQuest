@@ -4,6 +4,55 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## Groq model replacement
+
+Groq retired both models the app used, so every guess failed with a 404.
+
+- `lib/config/game_config.dart` — `modelGreeting`: `llama-3.1-8b-instant` → `openai/gpt-oss-20b`; `modelGame`: `llama-3.3-70b-versatile` → `openai/gpt-oss-120b`.
+- `lib/services/groq_api_client.dart` — the new models reason before answering, and those tokens count towards the output limit. `max_tokens: 300` is now `max_completion_tokens: 1024`, with `reasoning_effort: 'low'` to keep replies quick and `include_reasoning: false` to leave the reasoning out of the response.
+
+### Verification
+`flutter analyze` → no issues found. No APK build this time (the developer is building from Android Studio), and no live Groq call was made, so the new models are untested.
+
+---
+
+## Assessment fixes — stale auth, sign-out, failed AI calls, locked wishes, visible errors
+
+Fixes five groups of findings from `docs/assessment.md` (§1, 3, 5, 6). No Firestore schema, pairing-logic or app-ID changes.
+
+**Stale auth**
+- `lib/providers/auth_providers.dart` — new `currentUidProvider`, derived from `authStateChangesProvider`, falling back to `FirebaseAuth.currentUser?.uid` until the stream's first event. `myProfileStreamProvider`, `myShareCodeProvider`, `gameResultsForOwnerProvider` and `myOwnGameResultsProvider` watch it.
+- Watching the uid isn't enough on its own: Riverpod keeps the previous `.value` while a provider reloads, so user B would briefly see A's profile and share code. `myProfileStreamProvider` and `myShareCodeProvider` are now thin `Provider<AsyncValue<…>>`s over per-uid families, which have no previous user's value to show.
+- `giftsStreamProvider` and `userProfileStreamProvider` also watch the uid, because Firestore ends listeners when their account signs out.
+- `lib/main.dart` listens to `currentUidProvider` for the app's lifetime; Riverpod pauses providers with no listeners, which would delay the update on the Login screen.
+
+**Sign-out**
+- `lib/repositories/auth_repository.dart` — sign-in and sign-out share `_ensureGoogleInitialized()` (a failed init can be retried). Firebase signs out first; Google sign-out is best-effort, with errors logged and a 3s limit, so it can't block navigation to Login.
+
+**Failed AI calls**
+- `lib/services/groq_api_client.dart` — throws `GroqApiException` (with a user-safe message) instead of returning error text. The 429 backoff is unchanged for guesses.
+- `lib/providers/guess_chat_providers.dart` — `sendGuess` rolls count and messages back on failure and returns the message; the chat shows it in a snackbar and puts the guess back in the input. The greeting gets one 8s attempt with no 429 waits, then a local greeting. `ref.mounted` is checked after every await.
+
+**Permanently locked wishes**
+- `lib/screens/add_edit_gift_screen.dart` — "on a set date" now requires a date. Saved, unrevealed manual wishes get a "Reveal now" button (`GiftsRepository.revealNow`); it stays on the form so unsaved edits survive.
+
+**Visible errors**
+- Home — both lists, and the partner tab when the profile can't load, show "couldn't load wishes" with retry. The pairing panel no longer appears before the profile has loaded.
+- `lib/providers/stream_retry.dart` (new) — caps Riverpod's automatic retry at three quick attempts for these streams. The default retries for over 30s while reporting "loading", which would hide the error state.
+- `lib/widgets/wish_unavailable.dart` (new) — chat and reveal show "wish not found", or "couldn't load this wish" with retry when the fetch failed. The controller also publishes the wish and its result together, so reveal no longer shows "so close" while (or if) the result fails to load.
+- Add/edit/delete/reveal — failures show a snackbar and always reset the spinner. Writes are given 15s, because Firestore writes never complete while offline. The timeout message says the write may still go through, since Firestore keeps it queued. A failed photo upload is now reported too.
+
+**Add/Edit follow-ups** (`lib/screens/add_edit_gift_screen.dart`)
+- The unlock-date picker opens on today when the saved date has passed. It used to trip `showDatePicker`'s `initialDate >= firstDate` assertion.
+- Price accepts a decimal comma (`12,5` = 12.5) and rejects non-finite input (`NaN`, `Infinity`), which `double.tryParse` lets through. A comma is always read as the decimal separator, so `1,234` means 1.234.
+
+**Known, not changed:** leaving the chat still resets the guess count, and leaving while the deciding guess is being answered loses that result.
+
+### Verification
+`flutter analyze` → no issues found. `flutter build apk --debug` → succeeded on the final code (2026-12-23 22:02), with the same non-fatal `mobile_scanner` Kotlin Gradle Plugin warning as before. No app run/adb/emulator testing, no git operations — per `CLAUDE.md`. Runtime behavior is untested; the manual checklist is in `journal.txt`.
+
+---
+
 ## Add/Edit Wish — required Category/Price, currency field
 
 Follow-up to the redesign below: Category/Price/Link were tucked behind a collapsed "more details (optional)" section on Add/Edit Wish. Removed that — all three fields are now always visible. Category and Price are now required, with inline `errorText` validation blocking "save wish" if either is missing/invalid (Link stays optional). Also added a `currency` field to the `Gift` model/Firestore schema and a currency dropdown next to Price (`USD`/`EUR`/`TND`/`GBP`, defaulting to TND — a short curated list, not full ISO-4217).
