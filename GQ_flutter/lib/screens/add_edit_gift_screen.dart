@@ -401,12 +401,15 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
               Row(
                 children: [
                   _FieldLabel('HINT FOR THE AI'),
-                  const Spacer(),
-                  Text(
-                    'only the AI sees this',
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'your partner sees this only if they win',
+                      textAlign: TextAlign.end,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
                   ),
                 ],
               ),
@@ -415,7 +418,7 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
                 controller: _hintController,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                  hintText: 'A clue only the AI can use to answer questions',
+                  hintText: 'A clue the AI uses to answer questions',
                 ),
               ),
               const SizedBox(height: 20),

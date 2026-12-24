@@ -4,23 +4,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 /// two-person household app, not a payments product.
 const kCurrencyCodes = <String>['USD', 'EUR', 'TND', 'GBP'];
 
-/// Display symbol/abbreviation for a currency code. Falls back to the code
-/// itself for anything outside [kCurrencyCodes] (e.g. old data).
-String currencyLabel(String code) {
-  switch (code) {
-    case 'USD':
-      return '\$';
-    case 'EUR':
-      return '€';
-    case 'GBP':
-      return '£';
-    case 'TND':
-      return 'DT';
-    default:
-      return code;
-  }
-}
-
 /// When a wish becomes guessable by the linked partner.
 enum GiftVisibility {
   /// Guessable as soon as the two accounts are paired (default).

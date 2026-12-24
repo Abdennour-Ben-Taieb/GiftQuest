@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,11 +6,14 @@ import '../config/game_config.dart';
 import '../models/chat_message.dart';
 import '../models/game_result.dart';
 import '../models/gift.dart';
-import '../services/gift_context_fetcher.dart';
-import '../services/groq_api_client.dart';
+import '../services/ai_game_client.dart';
 import 'auth_providers.dart';
 import 'gifts_providers.dart';
 import 'pairing_providers.dart';
+
+final aiGameClientProvider = Provider<AiGameClient>((ref) {
+  return AiGameClient(ref.watch(firebaseAuthProvider));
+});
 
 typedef GuessChatArgs = ({String itemId, String itemOwnerId});
 
@@ -78,7 +80,7 @@ class GuessChatState {
 
 /// Drives a single guessing session against one of the partner's gifts.
 /// Mirrors the Kotlin app's GuessChatViewModel — greeting, guess/hint loop
-/// via Groq, and saving the final result. One instance per (itemId,
+/// via the AI Worker, and saving the final result. One instance per (itemId,
 /// itemOwnerId) chat screen; state resets when the screen is popped
 /// (autoDispose) — which can happen during any await below, so each one is
 /// followed by a `ref.mounted` check before touching `ref` or `state`.
@@ -86,8 +88,6 @@ class GuessChatController extends Notifier<GuessChatState> {
   GuessChatController(this.args);
 
   final GuessChatArgs args;
-
-  String _enrichedContext = '';
 
   String get _guesserUid =>
       ref.read(firebaseAuthProvider).currentUser?.uid ?? 'anon';
@@ -155,12 +155,6 @@ class GuessChatController extends Notifier<GuessChatState> {
     }
     state = state.copyWith(item: item);
 
-    unawaited(
-      GiftContextFetcher.fetch(
-        item.link,
-      ).then((ctx) => _enrichedContext = ctx),
-    );
-
     await _sendGreeting();
   }
 
@@ -168,17 +162,9 @@ class GuessChatController extends Notifier<GuessChatState> {
     state = state.copyWith(isLoading: true);
     String greeting;
     try {
-      // The greeting is decoration: no rate-limit waits and a short timeout,
-      // so a slow or failing AI can't hold up the game.
-      greeting = await GroqApiClient.call(
-        systemPrompt: _greetingPrompt,
-        history: const [],
-        userMessage: '__START__',
-        model: GameConfig.modelGreeting,
-        maxRetries: 0,
-        timeout: const Duration(seconds: 8),
-      );
-    } on GroqApiException {
+      greeting = await ref.read(aiGameClientProvider).greeting();
+    } on AiGameException {
+      // The greeting is decoration; a failing AI mustn't hold up the game.
       greeting = _localGreeting;
     }
     if (!ref.mounted) return;
@@ -193,8 +179,7 @@ class GuessChatController extends Notifier<GuessChatState> {
   /// rolled back and doesn't count.
   Future<String?> sendGuess(String text) async {
     if (state.gameState != GameState.playing || state.isLoading) return null;
-    final item = state.item;
-    if (item == null) return null;
+    if (state.item == null) return null;
 
     final beforeThis = state;
     final newGuessCount = state.guessCount + 1;
@@ -204,26 +189,27 @@ class GuessChatController extends Notifier<GuessChatState> {
       isLoading: true,
     );
 
-    final String response;
+    final String reply;
+    final bool won;
     try {
-      response = await GroqApiClient.call(
-        systemPrompt: _gamePrompt(item),
-        history: beforeThis.messages,
-        userMessage: text,
-        model: GameConfig.modelGame,
-      );
-    } on GroqApiException catch (e) {
+      (:reply, :won) = await ref
+          .read(aiGameClientProvider)
+          .guess(
+            ownerUid: args.itemOwnerId,
+            itemId: args.itemId,
+            message: text,
+            history: beforeThis.messages,
+          );
+    } on AiGameException catch (e) {
       if (!ref.mounted) return null;
       state = beforeThis;
       return e.message;
     }
     if (!ref.mounted) return null;
 
-    final won = response.toLowerCase().contains('correct_guess');
-
     state = state.copyWith(
       isLoading: false,
-      messages: [...state.messages, ChatMessage(sender: Sender.ai, text: response)],
+      messages: [...state.messages, ChatMessage(sender: Sender.ai, text: reply)],
     );
 
     if (won) {
@@ -275,62 +261,6 @@ class GuessChatController extends Notifier<GuessChatState> {
 
   static const _localGreeting =
       "Welcome! There's a secret wish waiting — ask away and take your best guess. 🎁";
-
-  static const _greetingPrompt = '''
-You are a fun, witty gift-guessing game host.
-Send a short playful greeting to kick off the game in 1-2 sentences.
-Do NOT mention anything about the gift. Just welcome the player warmly.
-''';
-
-  String _gamePrompt(Gift item) {
-    // Bucket boundaries aren't currency-converted — this is fuzzy hint
-    // shaping for the AI, not a financial calculation, so the same numeric
-    // cutoffs apply regardless of which currency the price is denominated
-    // in; only the displayed symbol changes.
-    final symbol = currencyLabel(item.currency);
-    final String priceRange;
-    if (item.price <= 0) {
-      priceRange = 'unknown price';
-    } else if (item.price < 20) {
-      priceRange = 'under ${symbol}20 (inexpensive)';
-    } else if (item.price < 50) {
-      priceRange = '${symbol}20–50 (affordable)';
-    } else if (item.price < 100) {
-      priceRange = '${symbol}50–100 (moderate)';
-    } else if (item.price < 200) {
-      priceRange = '${symbol}100–200 (pricey)';
-    } else {
-      priceRange = 'over ${symbol}200 (expensive)';
-    }
-
-    final revealText = StringBuffer('Your partner wished for: ${item.title}');
-    if (item.price > 0) {
-      revealText.write(', about $symbol${item.price.toStringAsFixed(0)}');
-    }
-    if (item.link.isNotEmpty) revealText.write(' — find it here: ${item.link}');
-
-    return '''
-You are a fun, witty gift-guessing game host. Someone's partner is trying to guess a gift they wished for.
-
-THE GIFT (SECRET — never reveal directly):
-- Name: ${item.title}
-- Category: ${item.category}
-- Price: $priceRange
-- Hint (the only extra evidence you may draw on): ${item.hint.isEmpty ? 'none' : item.hint}
-$_enrichedContext
-DIFFICULTY: ${Difficulty.medium.promptText}
-
-RULES:
-1. Never say the gift name or reveal it directly.
-2. Answer yes/no questions truthfully but cleverly, using only the hint above and the structured fields — never invent details beyond them.
-3. Give vague category hints when helpful.
-4. Accept synonyms and close matches as correct.
-5. When the partner guesses correctly, respond with:
-   "CORRECT_GUESS 🎉 [fun celebration. Then: $revealText]"
-6. Keep ALL responses SHORT — 1 to 2 sentences maximum.
-7. Be playful and warm. This is a fun game between partners.
-''';
-  }
 }
 
 final guessChatControllerProvider = NotifierProvider.autoDispose

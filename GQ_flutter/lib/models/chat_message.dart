@@ -14,11 +14,10 @@ class ChatMessage {
 enum GameState { playing, won, lost, alreadyPlayed }
 
 enum Difficulty {
-  easy('Easy 🟢', 'Give generous hints readily. Confirm close guesses.'),
-  medium('Medium 🟡', 'Give hints only after 3 wrong guesses. Require a reasonably specific answer to win.'),
-  hard('Hard 🔴', 'Be stingy with hints. Only confirm or deny. Give a clue only after 5 wrong guesses. Require the exact item name to win.');
+  easy('Easy 🟢'),
+  medium('Medium 🟡'),
+  hard('Hard 🔴');
 
   final String label;
-  final String promptText;
-  const Difficulty(this.label, this.promptText);
+  const Difficulty(this.label);
 }

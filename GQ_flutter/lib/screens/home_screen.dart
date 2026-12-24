@@ -83,7 +83,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const AddEditGiftScreen()),
               ),
-              child: const Icon(Icons.add),
+              child: Icon(
+                Icons.add,
+                color: Theme.of(context).colorScheme.onSecondary,
+              ),
             )
           : null,
       bottomNavigationBar: _BottomNavBar(
@@ -229,7 +232,7 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color = active ? scheme.primary : scheme.onSurfaceVariant;
+    final color = active ? scheme.secondary : scheme.onSurfaceVariant;
     return InkWell(
       onTap: onTap,
       child: Column(
@@ -243,7 +246,7 @@ class _NavItem extends StatelessWidget {
             width: 20,
             height: 2.5,
             decoration: BoxDecoration(
-              color: active ? scheme.primary : Colors.transparent,
+              color: active ? scheme.secondary : Colors.transparent,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -278,7 +281,12 @@ class _MyWishesList extends ConsumerWidget {
 
     final gifts = giftsAsync.value ?? const <Gift>[];
     final results = resultsAsync.value ?? const <GameResult>[];
-    final resultByItemId = {for (final r in results) r.itemId: r};
+    // The owner must not find out that a wish was played, so only "gifted"
+    // is passed on to the rows.
+    final giftedIds = {
+      for (final r in results)
+        if (r.gifted) r.itemId,
+    };
 
     if (gifts.isEmpty) {
       return _EmptyState(
@@ -297,18 +305,17 @@ class _MyWishesList extends ConsumerWidget {
       separatorBuilder: (_, _) => const SizedBox(height: 4),
       itemBuilder: (context, index) {
         final gift = gifts[index];
-        return _MyWishRow(gift: gift, result: resultByItemId[gift.id], partnerName: partnerName);
+        return _MyWishRow(gift: gift, gifted: giftedIds.contains(gift.id));
       },
     );
   }
 }
 
 class _MyWishRow extends StatelessWidget {
-  const _MyWishRow({required this.gift, required this.result, required this.partnerName});
+  const _MyWishRow({required this.gift, required this.gifted});
 
   final Gift gift;
-  final GameResult? result;
-  final String partnerName;
+  final bool gifted;
 
   @override
   Widget build(BuildContext context) {
@@ -329,18 +336,14 @@ class _MyWishRow extends StatelessWidget {
           : 'locked';
       icon = Icons.lock_outline;
       iconColor = scheme.onSurfaceVariant;
-    } else if (result == null) {
-      status = 'hidden';
-      icon = Icons.visibility_off_outlined;
-      iconColor = scheme.onSurfaceVariant;
-    } else if (!result!.gifted) {
-      status = 'guessed by $partnerName';
-      icon = Icons.check_circle;
-      iconColor = scheme.secondary;
-    } else {
+    } else if (gifted) {
       status = 'gifted';
       icon = Icons.card_giftcard;
       iconColor = scheme.secondary;
+    } else {
+      status = 'hidden';
+      icon = Icons.visibility_off_outlined;
+      iconColor = scheme.onSurfaceVariant;
     }
 
     return _WishRow(
@@ -473,8 +476,9 @@ class _PartnerWishRow extends StatelessWidget {
         icon: won ? Icons.check_circle : Icons.sentiment_dissatisfied_outlined,
         color: won ? scheme.secondary : scheme.error,
       ),
-      title: gift.title,
-      subtitle: won ? 'you got this one' : 'revealed',
+      // A lost wish stays a mystery: never show its real name.
+      title: won ? gift.title : anonymizedTitle,
+      subtitle: won ? 'you got this one' : 'out of guesses',
       trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => RevealScreen(args: _args)),

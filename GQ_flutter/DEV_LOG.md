@@ -4,6 +4,40 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## UI rules for played wishes
+
+Who may learn what about a played wish. These rules replace earlier decisions, and `docs/giftquest_ui_spec (1).md` is updated to match. No Firestore, Worker or provider data changes.
+
+- **Wisher** (`lib/screens/home_screen.dart`) — "guessed by [partner]" is gone. My Wishes shows only "hidden", "gifted" or locked; a played wish that isn't gifted looks the same as an unplayed one. Rows are given just a gifted flag, not the result.
+- **Guesser, after a win** — the reveal screen shows the name, photo and note, plus "mark as gifted". The note is now shown in full instead of its first line only. The partner list shows the real name.
+- **Guesser, after a loss** — the reveal screen has no result card or "mark as gifted", only the "it stays a mystery" text. The partner list shows "wish #N" with "out of guesses" instead of the real name.
+- **Add/edit form** — the hint caption is now "your partner sees this only if they win", and wraps on narrow screens. The field's placeholder no longer says "only the AI" either.
+- **Home colors** — the add button's `+` uses `onSecondary`; the active Home tab uses `secondary`, since the dark `primary` was hard to see on the dark background.
+
+These are display rules only: the guesser's device still downloads the partner's wishes, titles included.
+
+### Verification
+`flutter analyze` → no issues found. No APK build, no app run/adb/emulator testing.
+
+---
+
+## AI calls moved to the Cloudflare Worker
+
+The app used to call Groq directly, so the API key was compiled into every APK. It now calls our Worker (`worker/giftquest-ai.js`, already live, unchanged here), which holds the key, reads the wish with the player's own token, builds the prompts and decides who won.
+
+- `lib/config/app_config.dart` — `groqApiKey`/`hasGroqApiKey` removed; `aiWorkerUrl` added (overridable with `--dart-define=AI_WORKER_URL=...`).
+- `lib/services/ai_game_client.dart` (new, replaces `groq_api_client.dart`) — `greeting()` and `guess(...)`, which returns the reply and `won`. Sends the Firebase ID token; a 401 refreshes it and retries once. Limits of 8s (greeting) and 35s (guess) cover the whole exchange, token included. Rate limits are reported straight away instead of waiting 30s and retrying. Responses are decoded as UTF-8, and each Worker error code becomes a friendly message in a typed `AiGameException`.
+- `lib/providers/guess_chat_providers.dart` — uses the new client and takes the win from `won` instead of looking for `CORRECT_GUESS` in the text. The rollback on failure, local greeting and `ref.mounted` checks are unchanged.
+- `lib/screens/guess_chat_screen.dart` — a guess is limited to 300 characters (`GameConfig.maxGuessLength`, the Worker's limit), without a counter.
+- Removed because the Worker does it or nothing uses it any more: both prompts, `gift_context_fetcher.dart`, the model names in `game_config.dart`, `currencyLabel()` and `Difficulty.promptText`.
+
+**Key cleanup, not done here:** the local `dart_defines.json` still contains `GROQ_API_KEY`, and the Android Studio run configuration passes that file to the build. APKs built before this change contain the key, so it should be replaced in Groq and in the Worker's secret.
+
+### Verification
+`flutter analyze` → no issues found. "groq" no longer appears in `lib/`. No APK build, and the Worker was not called, so the integration is untested.
+
+---
+
 ## Groq model replacement
 
 Groq retired both models the app used, so every guess failed with a 404.

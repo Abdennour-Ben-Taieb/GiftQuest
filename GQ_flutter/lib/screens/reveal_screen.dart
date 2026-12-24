@@ -113,9 +113,10 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
                   ),
                 ),
                 const SizedBox(height: 28),
-                _ResultCard(item: item, won: won),
-                const SizedBox(height: 28),
+                // After a loss nothing about the gift may be shown.
                 if (won) ...[
+                  _ResultCard(item: item),
+                  const SizedBox(height: 28),
                   if (state.gifted)
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -162,17 +163,13 @@ String _loseFlavorText(int guessCount) {
 }
 
 class _ResultCard extends StatelessWidget {
-  const _ResultCard({required this.item, required this.won});
+  const _ResultCard({required this.item});
 
   final Gift item;
-  final bool won;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final detail = item.hint.isNotEmpty
-        ? item.hint.split('\n').first
-        : null;
 
     return StickerCard(
       child: Row(
@@ -202,7 +199,7 @@ class _ResultCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  won ? 'THE WISH' : 'IT WAS',
+                  'THE WISH',
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
                     color: scheme.onSurfaceVariant,
                     letterSpacing: 1.5,
@@ -215,12 +212,10 @@ class _ResultCard extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (detail != null) ...[
+                if (item.hint.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
-                    detail,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    item.hint,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),

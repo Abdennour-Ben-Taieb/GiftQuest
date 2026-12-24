@@ -27,21 +27,24 @@ core tabs.
 3. **Wish list** — vertical list of cards, each:
    - 44dp square thumbnail (leading, rounded corners)
    - Title line (primary text)
-   - Status line (secondary text, smaller) — one of: "hidden", "guessed
-     by [partner]", "wrapped"
+   - Status line (secondary text, smaller) — one of: "hidden",
+     "gifted", or the locked label below
+   - **Resolved:** the wisher is never shown that a wish was played. A
+     win or loss that isn't gifted looks exactly like an unplayed wish:
+     "hidden", same icon and color.
    - **Resolved:** locked/not-yet-guessable wishes render faded
      (~50% opacity) with a lock icon and an "unlocks [date]" label,
      rather than being hidden from the list. The tease is intentional —
      it signals more is coming and keeps the list from collapsing to
      empty.
-   - **New status — "wrapped":** a wish that's been guessed and
-     physically delivered/redeemed. This wasn't in the original flow;
-     confirm the trigger (manual mark-as-wrapped action? automatic on
-     some event?) and add the Firestore field + UI action for it.
+   - **"Gifted" status** (originally "wrapped"): a wish that's been won
+     and physically handed over. The guesser sets it with "mark as
+     gifted" on the win reveal screen.
 4. **Add button** — floating action button, bottom-right, circular,
-   `+` icon. Navigates to Add/Edit Wish screen (add mode).
+   `+` icon in `onSecondary` on a `secondary` button. Navigates to Add/Edit Wish screen (add mode).
 5. **Bottom nav** — two items only: home (active) and settings.
-   Simple icon row, no labels needed at two items.
+   Simple icon row, no labels needed at two items. The active item
+   (icon, underline, and label where shown) uses `secondary`.
 
 **States to design for:**
 - Empty state (no wishes added yet) — headline names the space, one
@@ -64,8 +67,9 @@ core tabs.
 2. **Image picker** — dashed-border placeholder, tap to add a photo
    (Cloudinary upload).
 3. **Title field** — single-line text input.
-4. **Hint field** — multi-line text area, labeled so it's clear only
-   the AI sees it. **Resolved:** dedicated hint field, not inferred
+4. **Hint field** — multi-line text area, captioned "your partner sees
+   this only if they win": the AI uses it during the game, and the win
+   reveal screen shows it. **Resolved:** dedicated hint field, not inferred
    from the title. In the Groq prompt: title = the answer, hint =
    the only evidence the AI is allowed to draw on. Keeps difficulty
    tunable per wish and keeps AI clues from going generic.
@@ -92,7 +96,10 @@ pairing state — not two separate screens/routes.
 **After pairing:**
 - Renders as a wish list, same card pattern as My Wishes, but showing
   the partner's hidden wishes
-- Each row is tappable → opens Guess chat scoped to that specific wish
+- Row titles are anonymous ("wish #N") until the wish is won; a won
+  wish shows its real name. A lost wish stays "wish #N" with "out of
+  guesses", never the real name.
+- Each unplayed row is tappable → opens Guess chat scoped to that specific wish
   - **Resolved:** one thread per wish, not one rolling conversation
     across all of a partner's wishes. Keeps context tight per wish,
     makes the win/lose transition unambiguous, and matches the
@@ -146,14 +153,15 @@ layouts.
    icon/color for win, a more subdued icon/color for lose).
 2. **Headline** — outcome text ("you got it!" / "so close"), with a
    short line naming how it went (e.g. "guessed in 3" / "out of
-   guesses, one word away").
-3. **Result card** — reveals the actual gift (name + short detail).
-4. **Primary action button** — "brag to [partner]" on win, "share the
-   fail" on lose. **Open decision:** confirm what this actually does —
-   an in-app notification to the partner, or an OS share sheet out to
-   messages/social. Needs to be spelled out before implementation.
+   guesses, it stays a mystery").
+3. **Result card** — win only: the gift's name, note (the hint) and
+   photo. **Resolved:** after a loss the guesser must not learn the
+   gift, so there is no card, name, note or photo.
+4. **Primary action button** — win only: "mark as gifted", replaced by
+   a "marked as gifted" confirmation once used. A loss has no primary
+   action.
 5. **Back to home button** — secondary action, full width, below the
-   primary button.
+   primary button (the only button after a loss).
 
 ---
 
@@ -171,14 +179,12 @@ doc and Sunset Pop tokens without a separate design mockup:
   lists: bordered rows, not rounded-rect cards" convention, consistent
   with the rest of the app.
 
-## Open items carried into implementation
+## Formerly open items, now resolved
 
-1. **"Wrapped" status** — new wish state (guessed + delivered/
-   redeemed). Needs a Firestore field and a UI action to trigger it;
-   not yet designed.
-2. **"Brag to partner" / "share the fail" buttons** on the Win/Lose
-   screen — behavior undefined (in-app notification vs. OS share
-   sheet). Decide before wiring the button.
+1. **"Wrapped" status** — became "gifted", set by the guesser with
+   "mark as gifted" after a win.
+2. **"Brag to partner" / "share the fail" buttons** — dropped, because
+   the wisher must not learn that a wish was played.
 
 ## Reference
 

@@ -4,6 +4,49 @@ docs/GiftQuest_UI_Mockups.pdf" task. Newest entries at the bottom... actually ne
 top so it's readable without scrolling. Keep entries brief.
 
 ===============================================================================
+2026-12-24 — UI rules for played wishes
+===============================================================================
+
+The wisher never sees that a wish was played; the guesser learns the gift only
+after a win. Details in DEV_LOG.md; the UI spec is updated to match.
+flutter analyze: no issues. APK not built.
+
+To test by hand (two paired accounts):
+- Win a wish: the reveal shows name, photo, full note and "mark as gifted"; the
+  partner list shows the real name.
+- Before marking it, the wisher's list still says "hidden", same as an unplayed
+  wish. After "mark as gifted" it says "gifted".
+- Lose a wish: the reveal shows no name, note, photo or "mark as gifted"; the
+  partner list says "wish #N", "out of guesses". Same after reopening it.
+- Add/edit wish: the new hint caption fits on a small phone.
+- Home: the + icon and the active Home tab are easy to see.
+
+===============================================================================
+2026-12-24 — AI calls moved to the Cloudflare Worker
+===============================================================================
+
+The app no longer holds the Groq key or the prompts; it calls
+worker/giftquest-ai.js with the Firebase ID token. Details in DEV_LOG.md.
+flutter analyze: no issues. APK not built, Worker not called.
+
+To do by hand:
+- Empty dart_defines.json to {} (keep the file: the Android Studio run
+  configuration needs it).
+- Old APKs contain the Groq key: create a new one, put it in the Worker's
+  GROQ_API_KEY secret, then revoke the old one.
+
+To test by hand:
+- Open a wish: AI greeting, not the local "Welcome! There's a secret wish
+  waiting" one. Accents and emoji look right.
+- Wrong guess: a reply and N/5 goes up. Correct guess: win screen. Five wrong
+  guesses: lose screen.
+- Offline guess: snackbar, N/5 unchanged, text back in the input.
+- Paste more than 300 characters: cut at 300, no counter shown.
+- Owner deletes the wish, or sets it to "manually", while the partner is in the
+  chat: the next guess shows a clear message and doesn't count.
+- Leave the app open for over an hour, then guess: still works.
+
+===============================================================================
 2026-12-23 — Groq models replaced (old ones retired, guesses got a 404)
 ===============================================================================
 

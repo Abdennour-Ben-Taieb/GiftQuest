@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/game_config.dart';
@@ -160,6 +161,13 @@ class _GuessChatScreenState extends ConsumerState<GuessChatScreen> {
                         enabled: !state.isLoading,
                         minLines: 1,
                         maxLines: 3,
+                        // A formatter rather than maxLength, which would add
+                        // a visible counter.
+                        inputFormatters: [
+                          LengthLimitingTextInputFormatter(
+                            GameConfig.maxGuessLength,
+                          ),
+                        ],
                         decoration: const InputDecoration(
                           hintText: 'type your guess...',
                         ),
@@ -271,7 +279,6 @@ class _ChatBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isUser = message.sender == Sender.user;
-    final displayText = message.text.replaceAll('CORRECT_GUESS', '').trim();
 
     return Row(
       mainAxisAlignment:
@@ -293,7 +300,7 @@ class _ChatBubble extends StatelessWidget {
               ),
             ),
             child: Text(
-              displayText,
+              message.text,
               style: TextStyle(
                 color: isUser ? scheme.onSecondary : scheme.onSurface,
               ),

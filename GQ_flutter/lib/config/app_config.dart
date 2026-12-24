@@ -19,12 +19,10 @@ class AppConfig {
         '47304546314-v7c7jjv0teh1rpueihn8v9mghb47r47g.apps.googleusercontent.com',
   );
 
-  /// Groq API key for the AI guessing game (see GroqApiClient). Unlike the
-  /// values above, this is a real secret — it has no baked-in default and
-  /// must be supplied via `--dart-define=GROQ_API_KEY=...` at build time.
-  /// The chat screen degrades gracefully (shows an error message instead of
-  /// crashing) when this is empty.
-  static const String groqApiKey = String.fromEnvironment('GROQ_API_KEY');
-
-  static bool get hasGroqApiKey => groqApiKey.isNotEmpty;
+  /// Our Cloudflare Worker for the AI guessing game (`worker/giftquest-ai.js`).
+  /// It holds the AI key, so the app needs no secret of its own.
+  static const String aiWorkerUrl = String.fromEnvironment(
+    'AI_WORKER_URL',
+    defaultValue: 'https://giftquest-ai.abdelnourbentaieb.workers.dev/',
+  );
 }

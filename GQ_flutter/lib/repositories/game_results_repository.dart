@@ -68,8 +68,8 @@ class GameResultsRepository {
   }
 
   /// Live list of every result recorded against [ownerUid]'s own gifts,
-  /// regardless of who guessed — used to badge the owner's own Home list
-  /// with "guessed by [partner]" / "gifted".
+  /// regardless of who guessed — used only to badge the owner's own Home
+  /// list with "gifted".
   Stream<List<GameResult>> streamAllResultsForOwner(String ownerUid) {
     return _fs
         .collection('users')

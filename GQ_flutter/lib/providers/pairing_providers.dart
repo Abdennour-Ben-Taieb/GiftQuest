@@ -43,7 +43,7 @@ final gameResultsForOwnerProvider =
 }, retry: quickRetry);
 
 /// Every result recorded against the signed-in user's own gifts (any
-/// guesser) — used to badge their own Home list with "guessed by X"/"gifted".
+/// guesser) — used only to badge their own Home list with "gifted".
 final myOwnGameResultsProvider = StreamProvider<List<GameResult>>((ref) {
   final uid = ref.watch(currentUidProvider);
   if (uid == null) return Stream.value(const []);
