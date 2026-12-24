@@ -4,6 +4,40 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## Unlinking keeps everything
+
+Product change: an accidental unlink, or a couple getting back together, should lose nothing.
+
+- `lib/repositories/pairing_repository.dart` — `unlinkMe` only clears `linkedWith` on both sides. `GameResultsRepository.deleteResultsForPartner` and the results dependency it needed are removed.
+- `lib/widgets/unlink_dialog.dart` (new) — `confirmUnlink()` shows the dialog (new text: nothing is deleted) and then unlinks. Settings and the pairing panel both use it; the panel's button used to unlink without asking.
+
+This also fixes the case from `docs/assessment.md` §3 where a half-failed unlink deleted the results but left the accounts linked.
+
+### Verification
+`flutter analyze` → no issues found. No APK build, no app run/adb/emulator testing.
+
+---
+
+## Guess counts kept by the Worker
+
+The Worker (`worker/giftquest-ai.js`, live, unchanged here) now counts guesses, saves games in progress and creates the results. Leaving the chat no longer resets the count, and the app can't change it. Running out is temporary: new guesses arrive after 24 hours.
+
+- `lib/models/play.dart`, `lib/repositories/plays_repository.dart`, `lib/providers/plays_providers.dart` (new) — read-only access to `users/{guesser}/plays/{ownerUid}_{itemId}`. `myPlaysProvider` is scoped to `currentUidProvider` and uses `quickRetry`. `Play.left` counts a refill that is due as at least `GameConfig.maxGuesses`.
+- `lib/services/ai_game_client.dart` — no longer sends history. `guess()` returns `left`, `refillAt`, `guessCount` and `resultId` too. New codes: `no-guesses` (carries `refillAt`), `already-won`, `try-again`.
+- `lib/providers/guess_chat_providers.dart` — resumes the saved messages and count, and asks for a greeting only when there are no messages. `left` always comes from the Worker or the saved game.
+- **Failed guesses:** the Worker may have saved a guess whose answer never arrived (timeout, dropped connection). After such errors, and after `already-won` and `try-again`, the app re-reads the saved game (up to 4s). If the guess did count, the chat shows the answer or outcome instead of an error, so it isn't sent and paid for twice. Otherwise it is rolled back as before.
+- `lib/screens/reveal_screen.dart` — after a loss, a live countdown, then "try again", which restarts the controller and opens the chat.
+- `lib/screens/home_screen.dart` — partner rows show the win, "N guesses left" or "new guesses in 5h", and update as time passes. Old results with `won: false` are ignored. My Wishes is unchanged.
+- `lib/widgets/periodic_rebuild.dart` (new), `formatTimeLeft()` in `lib/utils/date_format.dart` — for the countdowns.
+- Removed: `saveGameResult`, `GameResult.toFirestore`, `Difficulty`, `GameState.alreadyPlayed` and the local guess counting. `getResultForItem` is now `getWin`.
+
+**Unlinking** kept games in progress at this point but still cleared wins; see "Unlinking keeps everything" above.
+
+### Verification
+`flutter analyze` → no issues found. No APK build, and neither the Worker nor Firestore was called, so the integration is untested.
+
+---
+
 ## UI rules for played wishes
 
 Who may learn what about a played wish. These rules replace earlier decisions, and `docs/giftquest_ui_spec (1).md` is updated to match. No Firestore, Worker or provider data changes.

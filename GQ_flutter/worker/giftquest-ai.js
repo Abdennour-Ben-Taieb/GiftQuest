@@ -1,12 +1,20 @@
-// GiftQuest AI Worker: keeps the Groq key out of the app.
+// GiftQuest AI Worker: runs the guessing game, so the app holds no secrets
+// and can't change how many guesses are left.
 //
-// Setup: paste into a new Cloudflare Worker, then add a secret named GROQ_API_KEY.
-// Opening the Worker's URL in a browser shows whether it's ready.
+// Setup: paste into a Cloudflare Worker, then add two secrets:
+//   GROQ_API_KEY             the Groq key
+//   GOOGLE_SERVICE_ACCOUNT   the whole Firebase service account JSON file
+// Opening the Worker's URL in a browser shows whether both are there.
 //
 // The app sends: Authorization: Bearer <Firebase ID token>, and one of
-//   { "type": "greeting" }
-//   { "type": "guess", "ownerUid", "itemId", "message", "history": [{ "role", "text" }] }
-// It gets back { "reply", "won" }, or { "error": "<code>" }.
+//   { "type": "greeting" }                              -> { reply }
+//   { "type": "guess", "ownerUid", "itemId", "message" }
+//      -> { reply, won, left, refillAt, guessCount, resultId }
+// Errors come back as { "error": "<code>" }. "no-guesses" also has refillAt.
+//
+// A game in progress is users/{guesser}/plays/{ownerUid}_{itemId}. Only this
+// Worker writes it, only the guesser can read it, and a win replaces it with a
+// game result. A lost round leaves no trace the wisher could see.
 //
 // The wish is read with the player's own token, so the Firestore rules decide
 // who may play. The prompt is built here, so this can't be used as a free AI.
@@ -16,23 +24,26 @@ const MODEL_GREETING = 'openai/gpt-oss-20b';
 const MODEL_GAME = 'openai/gpt-oss-120b';
 
 const MAX_MESSAGE = 300; // characters per guess
-const MAX_REPLY = 1500; // characters per earlier message
-const MAX_HISTORY = 12; // earlier messages (5 guesses, 5 replies, a greeting)
+const GUESSES = 5; // per round
+const REFILL_HOURS = 24; // counted from the moment the guesses run out
+const KEEP_MESSAGES = 40; // saved, so the chat can be reopened
+const PROMPT_MESSAGES = 20; // of those, how many the AI sees
 const PER_MINUTE = 20; // requests per player
 
 class Problem extends Error {
-  constructor(status, code) {
+  constructor(status, code, extra) {
     super(code);
     this.status = status;
+    this.extra = extra;
   }
 }
 
 export default {
   async fetch(request, env) {
-    if (request.method === 'GET') return json(200, { ok: true, hasKey: Boolean(env.GROQ_API_KEY) });
+    if (request.method === 'GET') return json(200, { ok: true, hasKey: Boolean(env.GROQ_API_KEY), hasDatabase: Boolean(env.GOOGLE_SERVICE_ACCOUNT) });
     if (request.method !== 'POST') return json(405, { error: 'method' });
     try {
-      if (!env.GROQ_API_KEY) throw new Problem(500, 'no-key');
+      if (!env.GROQ_API_KEY || !env.GOOGLE_SERVICE_ACCOUNT) throw new Problem(500, 'no-key');
       const token = (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '');
       const uid = await verifyToken(token);
       limit(uid);
@@ -43,7 +54,7 @@ export default {
       if (body.type === 'guess') return json(200, await guess(env, token, uid, body));
       throw new Problem(400, 'bad-request');
     } catch (e) {
-      if (e instanceof Problem) return json(e.status, { error: e.message });
+      if (e instanceof Problem) return json(e.status, { error: e.message, ...e.extra });
       console.error(e);
       return json(500, { error: 'internal' });
     }
@@ -76,47 +87,73 @@ function limit(uid) {
 
 // -------------------------------------------------------------------- game
 
-async function guess(env, token, uid, { ownerUid, itemId, message, history = [] }) {
+async function guess(env, token, uid, { ownerUid, itemId, message }) {
   const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
   if (!isId(ownerUid) || !isId(itemId) || ownerUid === uid) throw new Problem(400, 'bad-request');
   if (typeof message !== 'string' || !message.trim()) throw new Problem(400, 'bad-request');
   if (message.length > MAX_MESSAGE) throw new Problem(413, 'too-long');
-  if (!Array.isArray(history)) throw new Problem(400, 'bad-request');
-
-  const earlier = history.slice(-MAX_HISTORY).map((m) => {
-    if (!['user', 'ai'].includes(m?.role) || typeof m.text !== 'string') throw new Problem(400, 'bad-request');
-    return { role: m.role === 'user' ? 'user' : 'assistant', content: m.text.slice(0, MAX_REPLY) };
-  });
 
   const wish = await readWish(token, ownerUid, itemId);
   if (isLocked(wish)) throw new Problem(403, 'locked');
+
+  const db = await database(env);
+  const playPath = `users/${uid}/plays/${ownerUid}_${itemId}`;
+  const [saved, alreadyWon] = await Promise.all([db.get(playPath), db.hasWon(ownerUid, itemId, uid)]);
+  if (alreadyWon) throw new Problem(409, 'already-won');
+
+  const now = Date.now();
+  let { left = GUESSES, refillAt = null, total = 0, messages = [] } = saved?.data ?? {};
+  if (refillAt && refillAt.getTime() <= now) {
+    left = Math.max(left, GUESSES);
+    refillAt = null;
+  }
+  if (left <= 0) throw new Problem(429, 'no-guesses', { refillAt: refillAt?.toISOString() ?? null });
+
+  const text = message.trim();
+  const earlier = messages.slice(-PROMPT_MESSAGES)
+    .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
   const prompt = gamePrompt(wish, await productContext(wish.link));
-  const answer = await askGroq(env, MODEL_GAME, prompt, earlier, message.trim());
+  const answer = await askGroq(env, MODEL_GAME, prompt, earlier, text);
   const won = /correct_guess/i.test(answer);
-  const reply = answer.replace(/correct_guess/gi, '').trim();
-  return { reply: reply || (won ? '🎉' : '🤔'), won };
+  const reply = answer.replace(/correct_guess/gi, '').trim() || (won ? '🎉' : '🤔');
+
+  // Nothing above was saved, so a failed AI call costs no guess. The save only
+  // succeeds if the game hasn't moved since it was read: guesses sent at the
+  // same moment can't share one count.
+  total += 1;
+  left -= 1;
+  const unchanged = saved ? { updateTime: saved.updateTime } : { exists: false };
+  const at = new Date();
+  if (won) {
+    const resultId = `${uid}_${itemId}`;
+    await db.commit([
+      ...(saved ? [db.remove(playPath, unchanged)] : []),
+      db.write(`users/${ownerUid}/gameResults/${resultId}`, {
+        itemId, guesserUid: uid, guessCount: total, won: true, difficulty: 'medium', playedAt: at, gifted: false, giftedAt: null,
+      }),
+    ]);
+    return { reply, won, left, refillAt: null, guessCount: total, resultId };
+  }
+  if (left === 0) refillAt ??= new Date(now + REFILL_HOURS * 3600 * 1000);
+  await db.commit([db.write(playPath, {
+    ownerUid, itemId, left, refillAt, total, updatedAt: at,
+    messages: [...messages, { role: 'user', text }, { role: 'ai', text: reply }].slice(-KEEP_MESSAGES),
+  }, unchanged)]);
+  return { reply, won, left, refillAt: refillAt?.toISOString() ?? null, guessCount: total, resultId: null };
 }
 
 function isLocked(wish) {
   if (wish.visibility === 'manual') return wish.revealedManually !== true;
-  if (wish.visibility === 'onDate') return !(Date.parse(wish.unlockAt) <= Date.now());
+  if (wish.visibility === 'onDate') return !(wish.unlockAt && wish.unlockAt.getTime() <= Date.now());
   return false; // onPairing: the rules already checked that they are paired
 }
 
 async function readWish(token, ownerUid, itemId) {
-  const res = await fetch(
-    `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/users/${ownerUid}/items/${itemId}`,
-    { headers: { Authorization: `Bearer ${token}` } },
-  );
+  const res = await fetch(`${DOCS}/users/${ownerUid}/items/${itemId}`, { headers: { Authorization: `Bearer ${token}` } });
   if (res.status === 404) throw new Problem(404, 'not-found');
   if (res.status === 401 || res.status === 403) throw new Problem(403, 'not-allowed');
   if (!res.ok) throw new Problem(502, 'database');
-  const { fields = {} } = await res.json();
-  // Firestore wraps each value, e.g. { "price": { "integerValue": "20" } }
-  return Object.fromEntries(Object.entries(fields).map(([name, wrapped]) => {
-    const [type, value] = Object.entries(wrapped)[0];
-    return [name, type === 'integerValue' ? Number(value) : type === 'nullValue' ? null : value];
-  }));
+  return fromFields((await res.json()).fields);
 }
 
 const GREETING = `You are a fun, witty gift-guessing game host.
@@ -229,6 +266,114 @@ async function askGroq(env, model, system, history, message) {
   return reply;
 }
 
+// --------------------------------------------------------------- Firestore
+
+const ROOT = `projects/${PROJECT}/databases/(default)/documents`;
+const DOCS = `https://firestore.googleapis.com/v1/${ROOT}`;
+
+// Firestore wraps each value, e.g. { "price": { "integerValue": "20" } }
+function fromValue(wrapped) {
+  const [type, value] = Object.entries(wrapped)[0];
+  switch (type) {
+    case 'integerValue': return Number(value);
+    case 'nullValue': return null;
+    case 'timestampValue': return new Date(value);
+    case 'arrayValue': return (value.values ?? []).map(fromValue);
+    case 'mapValue': return fromFields(value.fields);
+    default: return value;
+  }
+}
+const fromFields = (fields = {}) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, fromValue(v)]));
+
+function toValue(v) {
+  if (v === null) return { nullValue: null };
+  if (v instanceof Date) return { timestampValue: v.toISOString() };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(toValue) } };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'object') return { mapValue: { fields: toFields(v) } };
+  return { stringValue: v };
+}
+const toFields = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, toValue(v)]));
+
+/** Firestore with the admin key, for what players may not write themselves. */
+async function database(env) {
+  const headers = { Authorization: `Bearer ${await adminToken(env)}`, 'Content-Type': 'application/json' };
+  const post = (url, body) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  const failed = async (res) => {
+    console.error('Firestore', res.status, await res.text());
+    return new Problem(502, 'database');
+  };
+  return {
+    async get(path) {
+      const res = await fetch(`${DOCS}/${path}`, { headers });
+      if (res.status === 404) return null;
+      if (!res.ok) throw await failed(res);
+      const doc = await res.json();
+      return { data: fromFields(doc.fields), updateTime: doc.updateTime };
+    },
+    async hasWon(ownerUid, itemId, uid) {
+      const is = (field, value) => ({ fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toValue(value) } });
+      const res = await post(`${DOCS}/users/${ownerUid}:runQuery`, {
+        structuredQuery: {
+          from: [{ collectionId: 'gameResults' }],
+          where: { compositeFilter: { op: 'AND', filters: [is('itemId', itemId), is('guesserUid', uid)] } },
+        },
+      });
+      if (!res.ok) throw await failed(res);
+      return (await res.json()).some((r) => r.document && fromFields(r.document.fields).won === true);
+    },
+    write: (path, data, currentDocument) => ({
+      update: { name: `${ROOT}/${path}`, fields: toFields(data) }, ...(currentDocument && { currentDocument }),
+    }),
+    remove: (path, currentDocument) => ({ delete: `${ROOT}/${path}`, currentDocument }),
+    /** All writes happen, or none. */
+    async commit(writes) {
+      const res = await post(`${DOCS}:commit`, { writes });
+      if (res.ok) return;
+      const status = (await res.clone().json().catch(() => null))?.error?.status;
+      if (['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'ABORTED', 'NOT_FOUND'].includes(status)) throw new Problem(409, 'try-again');
+      throw await failed(res);
+    },
+  };
+}
+
+let admin = { token: null, until: 0 };
+
+async function adminToken(env) {
+  if (Date.now() < admin.until) return admin.token;
+  let account;
+  try {
+    account = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT);
+  } catch {
+    throw new Problem(500, 'no-key');
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = [{ alg: 'RS256', typ: 'JWT' }, {
+    iss: account.client_email,
+    sub: account.client_email,
+    aud: 'https://oauth2.googleapis.com/token',
+    scope: 'https://www.googleapis.com/auth/datastore',
+    iat: now,
+    exp: now + 3600,
+  }].map((part) => encode64(new TextEncoder().encode(JSON.stringify(part)))).join('.');
+  const pem = account.private_key.replace(/-----[A-Z ]+-----|\s/g, '');
+  const key = await crypto.subtle.importKey('pkcs8', decode64(pem), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${unsigned}.${encode64(new Uint8Array(signature))}`,
+  });
+  if (!res.ok) {
+    console.error('Google token', res.status, await res.text());
+    throw new Problem(502, 'database');
+  }
+  const { access_token: token, expires_in: seconds } = await res.json();
+  admin = { token, until: Date.now() + (seconds - 120) * 1000 };
+  return token;
+}
+
 // ------------------------------------------------------------ Firebase login
 
 const KEYS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -246,6 +391,8 @@ async function googleKey(kid) {
 }
 
 const decode64 = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+const encode64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 
 /** Checks a Firebase ID token and returns the player's uid. */
 async function verifyToken(token) {

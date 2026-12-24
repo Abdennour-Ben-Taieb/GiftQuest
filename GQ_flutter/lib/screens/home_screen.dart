@@ -4,13 +4,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/game_config.dart';
 import '../models/game_result.dart';
 import '../models/gift.dart';
+import '../models/play.dart';
 import '../models/user_profile.dart';
 import '../providers/auth_providers.dart';
 import '../providers/gifts_providers.dart';
 import '../providers/guess_chat_providers.dart';
 import '../providers/pairing_providers.dart';
+import '../providers/plays_providers.dart';
 import '../providers/user_providers.dart';
 import '../utils/date_format.dart';
+import '../widgets/periodic_rebuild.dart';
 import '../widgets/pill_toggle.dart';
 import '../widgets/sticker.dart';
 import 'add_edit_gift_screen.dart';
@@ -369,24 +372,32 @@ class _PartnerList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final giftsAsync = ref.watch(giftsStreamProvider(partnerUid));
     final resultsAsync = ref.watch(gameResultsForOwnerProvider(partnerUid));
+    final playsAsync = ref.watch(myPlaysProvider);
     final partnerProfile = ref.watch(userProfileStreamProvider(partnerUid)).value;
     final partnerName = _displayName(partnerProfile);
 
-    if (giftsAsync.isLoading || resultsAsync.isLoading) {
+    if (giftsAsync.isLoading || resultsAsync.isLoading || playsAsync.isLoading) {
       return const _SkeletonList();
     }
-    if (giftsAsync.hasError || resultsAsync.hasError) {
+    if (giftsAsync.hasError || resultsAsync.hasError || playsAsync.hasError) {
       return _ErrorState(
         onRetry: () {
           ref.invalidate(giftsStreamProvider(partnerUid));
           ref.invalidate(gameResultsForOwnerProvider(partnerUid));
+          ref.invalidate(myPlaysProvider);
         },
       );
     }
 
     final gifts = giftsAsync.value ?? const <Gift>[];
     final results = resultsAsync.value ?? const <GameResult>[];
-    final resultByItemId = {for (final r in results) r.itemId: r};
+    final wonIds = {
+      for (final r in results)
+        if (r.won) r.itemId,
+    };
+    final playById = {
+      for (final p in playsAsync.value ?? const <Play>[]) p.id: p,
+    };
 
     if (gifts.isEmpty) {
       return _EmptyState(
@@ -395,20 +406,24 @@ class _PartnerList extends ConsumerWidget {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      itemCount: gifts.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 4),
-      itemBuilder: (context, index) {
-        final gift = gifts[index];
-        return _PartnerWishRow(
-          gift: gift,
-          partnerUid: partnerUid,
-          isPaired: isPaired,
-          result: resultByItemId[gift.id],
-          wishNumber: index + 1,
-        );
-      },
+    return PeriodicRebuild(
+      builder: (_) => ListView.separated(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        itemCount: gifts.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 4),
+        itemBuilder: (context, index) {
+          final gift = gifts[index];
+          return _PartnerWishRow(
+            gift: gift,
+            partnerUid: partnerUid,
+            isPaired: isPaired,
+            won: wonIds.contains(gift.id),
+            play:
+                playById[Play.idFor(ownerUid: partnerUid, itemId: gift.id)],
+            wishNumber: index + 1,
+          );
+        },
+      ),
     );
   }
 }
@@ -418,14 +433,18 @@ class _PartnerWishRow extends StatelessWidget {
     required this.gift,
     required this.partnerUid,
     required this.isPaired,
-    required this.result,
+    required this.won,
+    required this.play,
     required this.wishNumber,
   });
 
   final Gift gift;
   final String partnerUid;
   final bool isPaired;
-  final GameResult? result;
+  final bool won;
+
+  /// The game in progress, or null if there is none.
+  final Play? play;
   final int wishNumber;
 
   GuessChatArgs get _args => (itemId: gift.id, itemOwnerId: partnerUid);
@@ -452,36 +471,55 @@ class _PartnerWishRow extends StatelessWidget {
       );
     }
 
-    if (result == null) {
+    if (won) {
       return _WishRow(
-        leading: _IconSquare(icon: Icons.help_outline, color: scheme.secondary),
-        title: anonymizedTitle,
-        subtitle: '${GameConfig.maxGuesses} guesses left',
-        trailing: Icon(Icons.chat_bubble_outline, color: scheme.onSurfaceVariant),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => GuessChatScreen(
-              itemId: gift.id,
-              itemOwnerId: partnerUid,
-              wishLabel: anonymizedTitle,
-            ),
-          ),
-        ),
+        leading: _IconSquare(icon: Icons.check_circle, color: scheme.secondary),
+        title: gift.title,
+        subtitle: 'you got this one',
+        trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+        onTap: () => _openReveal(context, anonymizedTitle),
       );
     }
 
-    final won = result!.won;
+    final left = play?.left ?? GameConfig.maxGuesses;
+    if (left <= 0) {
+      final refillAt = play?.refillAt;
+      return _WishRow(
+        leading: _IconSquare(
+          icon: Icons.sentiment_dissatisfied_outlined,
+          color: scheme.error,
+        ),
+        // Not won, so still a mystery: never show its real name.
+        title: anonymizedTitle,
+        subtitle: refillAt == null
+            ? 'out of guesses'
+            : 'new guesses in ${formatTimeLeft(refillAt.difference(DateTime.now()), short: true)}',
+        trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+        onTap: () => _openReveal(context, anonymizedTitle),
+      );
+    }
+
     return _WishRow(
-      leading: _IconSquare(
-        icon: won ? Icons.check_circle : Icons.sentiment_dissatisfied_outlined,
-        color: won ? scheme.secondary : scheme.error,
-      ),
-      // A lost wish stays a mystery: never show its real name.
-      title: won ? gift.title : anonymizedTitle,
-      subtitle: won ? 'you got this one' : 'out of guesses',
-      trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+      leading: _IconSquare(icon: Icons.help_outline, color: scheme.secondary),
+      title: anonymizedTitle,
+      subtitle: left == 1 ? '1 guess left' : '$left guesses left',
+      trailing: Icon(Icons.chat_bubble_outline, color: scheme.onSurfaceVariant),
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => RevealScreen(args: _args)),
+        MaterialPageRoute(
+          builder: (_) => GuessChatScreen(
+            itemId: gift.id,
+            itemOwnerId: partnerUid,
+            wishLabel: anonymizedTitle,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openReveal(BuildContext context, String wishLabel) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => RevealScreen(args: _args, wishLabel: wishLabel),
       ),
     );
   }

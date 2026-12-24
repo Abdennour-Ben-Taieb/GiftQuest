@@ -11,10 +11,7 @@ final gameResultsRepositoryProvider = Provider<GameResultsRepository>((ref) {
 });
 
 final pairingRepositoryProvider = Provider<PairingRepository>((ref) {
-  return PairingRepository(
-    firestore: ref.watch(firestoreProvider),
-    gameResultsRepo: ref.watch(gameResultsRepositoryProvider),
-  );
+  return PairingRepository(firestore: ref.watch(firestoreProvider));
 });
 
 final _shareCodeProvider = FutureProvider.family<String, String>((ref, uid) {
@@ -30,8 +27,8 @@ final myShareCodeProvider = Provider<AsyncValue<String>>((ref) {
   return ref.watch(_shareCodeProvider(uid));
 });
 
-/// Everything the signed-in user has played against [itemOwnerId]'s gifts —
-/// keyed by itemId on the Home grid to badge guessed/not-started.
+/// The signed-in user's results for [itemOwnerId]'s gifts — used to mark the
+/// won ones in the partner list. Games in progress are in `myPlaysProvider`.
 final gameResultsForOwnerProvider =
     StreamProvider.family<List<GameResult>, String>((ref, itemOwnerId) {
   final guesserUid = ref.watch(currentUidProvider);

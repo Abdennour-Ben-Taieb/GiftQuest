@@ -1,16 +1,11 @@
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'game_results_repository.dart';
 
 class PairingRepository {
   final FirebaseFirestore _fs;
-  final GameResultsRepository _gameResultsRepo;
 
-  PairingRepository({
-    FirebaseFirestore? firestore,
-    GameResultsRepository? gameResultsRepo,
-  })  : _fs = firestore ?? FirebaseFirestore.instance,
-        _gameResultsRepo = gameResultsRepo ?? GameResultsRepository();
+  PairingRepository({FirebaseFirestore? firestore})
+      : _fs = firestore ?? FirebaseFirestore.instance;
 
   DocumentReference<Map<String, dynamic>> _userDoc(String uid) =>
       _fs.collection('users').doc(uid);
@@ -81,18 +76,11 @@ class PairingRepository {
     await batch.commit();
   }
 
-  /// Unlinks the current user from their partner and deletes only the
-  /// current user's own game results (partner's results are their own data).
+  /// Unlinks the current user from their partner. Results and games in
+  /// progress are kept on purpose, so pairing again restores everything.
   Future<void> unlinkMe(String myUid) async {
     final myDoc = await _userDoc(myUid).get();
     final partnerUid = myDoc.data()?['linkedWith'] as String?;
-
-    if (partnerUid != null) {
-      await _gameResultsRepo.deleteResultsForPartner(
-        guesserUid: myUid,
-        partnerUid: partnerUid,
-      );
-    }
 
     final batch = _fs.batch();
     batch.update(_userDoc(myUid), {'linkedWith': null});

@@ -4,6 +4,45 @@ docs/GiftQuest_UI_Mockups.pdf" task. Newest entries at the bottom... actually ne
 top so it's readable without scrolling. Keep entries brief.
 
 ===============================================================================
+2026-12-24 — Unlinking keeps everything
+===============================================================================
+
+Unlinking only removes the link; wins and games in progress stay. Every unlink
+button now shows the confirmation first. Details in DEV_LOG.md.
+flutter analyze: no issues. APK not built.
+
+To test by hand:
+- Win one wish, use 2 guesses on another, unlink and pair again: the win and
+  "3 guesses left" are back.
+- Settings > Unlink partner: the new dialog; Cancel changes nothing.
+- Settings > Link with partner, stay on that screen until the partner accepts,
+  then tap its "Unlink partner" button: the same dialog.
+
+===============================================================================
+2026-12-24 — Guess counts kept by the Worker
+===============================================================================
+
+The app reads games in progress from users/{me}/plays and no longer counts
+guesses or creates results. Details in DEV_LOG.md; the UI spec is updated.
+flutter analyze: no issues. APK not built, Worker and Firestore not called.
+
+To test by hand:
+- New wish: greeting, "5 left". Guess wrong twice, leave, reopen: messages are
+  back, "3 left", no new greeting. The list says "3 guesses left".
+- Use up all guesses: lose screen with a countdown; the list says "new guesses
+  in 23h" and tapping the row opens the lose screen.
+- After the refill (or edit refillAt to the past in the Firebase console): the
+  countdown turns into "try again", which opens the chat with 5 left.
+- Win: name and note shown, "mark as gifted" works, the play document is gone.
+  The wisher's list says "hidden" until it is marked as gifted.
+- A wish lost in an older version can be played again.
+- Same wish on two phones: win on one, then guess on the other: win screen.
+- Turn off the network right after sending a guess, then back on. The guess
+  either comes back to the input or shows as answered, never both.
+
+Unlinking: see the entry above.
+
+===============================================================================
 2026-12-24 — UI rules for played wishes
 ===============================================================================
 

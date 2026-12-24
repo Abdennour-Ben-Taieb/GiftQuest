@@ -81,6 +81,21 @@ export const collections = {
     },
   },
 
+  plays: {
+    label: 'Guesses left',
+    path: 'users/*/plays', // written by the AI Worker while a game is going on
+    canCreate: false,
+    columns: ['ownerUid', 'itemId', 'left', 'refillAt', 'total'],
+    fields: {
+      ownerUid: { type: 'account', readOnly: true, label: 'Wisher' },
+      itemId: { type: 'text', readOnly: true, label: 'Wish id' },
+      left: { type: 'number', label: 'Guesses left' },
+      refillAt: { type: 'time', label: 'Refills at' },
+      total: { type: 'number', label: 'Guesses so far' },
+      updatedAt: { type: 'time', readOnly: true },
+    },
+  },
+
   shareCodes: {
     label: 'Share codes',
     path: 'shareCodes',

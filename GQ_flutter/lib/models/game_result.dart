@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-/// Matches `users/{itemOwnerId}/gameResults/{id}` in Firestore.
+/// Matches `users/{itemOwnerId}/gameResults/{id}` in Firestore. Created by the
+/// AI Worker, for wins only. Older app versions also saved losses (`won` is
+/// false); those are ignored.
 class GameResult {
   final String id;
   final String itemId; // Firestore field name kept as "itemId" for compatibility, refers to a Gift.id
@@ -41,19 +43,6 @@ class GameResult {
       gifted: data['gifted'] as bool? ?? false,
       giftedAt: data['giftedAt'] == null ? null : _parseTimestamp(data['giftedAt']),
     );
-  }
-
-  Map<String, dynamic> toFirestore() {
-    return {
-      'itemId': itemId,
-      'guesserUid': guesserUid,
-      'guessCount': guessCount,
-      'won': won,
-      'difficulty': difficulty,
-      'playedAt': Timestamp.fromDate(playedAt),
-      'gifted': gifted,
-      'giftedAt': giftedAt == null ? null : Timestamp.fromDate(giftedAt!),
-    };
   }
 }
 

@@ -116,6 +116,7 @@ export const actions = {
         await detach(change, uid);
         await empty(change, user(uid).collection('items'));
         await empty(change, user(uid).collection('gameResults'));
+        await empty(change, user(uid).collection('plays'));
         await change.set(user(uid), blankProfile(uid, account));
         for (const [position, { unlockAt, ...wish }] of (mode === 'empty' ? [] : account.wishes).entries()) {
           await change.set(user(uid).collection('items').doc(), {
@@ -161,9 +162,16 @@ export const actions = {
   clearResults: {
     label: 'Make wishes replayable',
     scope: 'account',
-    confirm: "Deletes all game results on this account's wishes, so they can be guessed again.",
+    confirm: "Deletes all game results on this account's wishes and gives the partner fresh guesses.",
     async run(change, { uid }) {
-      return `Deleted ${await empty(change, user(uid).collection('gameResults'))} result(s)`;
+      let count = await empty(change, user(uid).collection('gameResults'));
+      const partner = (await change.read(user(uid)))?.linkedWith;
+      if (partner) {
+        const games = await user(partner).collection('plays').where('ownerUid', '==', uid).get();
+        for (const { ref } of games.docs) await change.delete(ref);
+        count += games.docs.length;
+      }
+      return `Cleared ${count} game(s)`;
     },
   },
 

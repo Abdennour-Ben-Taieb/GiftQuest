@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../providers/pairing_providers.dart';
 import '../providers/user_providers.dart';
 import '../widgets/sticker.dart';
+import '../widgets/unlink_dialog.dart';
 import 'qr_scan_screen.dart';
 
 /// Standalone route for pairing, reachable from Settings. The primary entry
@@ -143,7 +144,7 @@ class _PairingPanelState extends ConsumerState<PairingPanel> {
             label: 'Unlink partner',
             onPressed: actionState.loading
                 ? null
-                : () => ref.read(pairingControllerProvider.notifier).unlink(),
+                : () => confirmUnlink(context, ref),
             isLoading: actionState.loading,
             variant: StickerButtonVariant.outline,
           ),

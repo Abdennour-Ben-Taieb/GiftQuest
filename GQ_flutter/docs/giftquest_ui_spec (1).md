@@ -97,9 +97,10 @@ pairing state — not two separate screens/routes.
 - Renders as a wish list, same card pattern as My Wishes, but showing
   the partner's hidden wishes
 - Row titles are anonymous ("wish #N") until the wish is won; a won
-  wish shows its real name. A lost wish stays "wish #N" with "out of
-  guesses", never the real name.
-- Each unplayed row is tappable → opens Guess chat scoped to that specific wish
+  wish shows its real name. Any other wish shows "N guesses left", or
+  "new guesses in 5h" when they've run out, never the real name.
+- A row with guesses left opens Guess chat scoped to that specific wish.
+  A won or used-up row opens the reveal screen.
   - **Resolved:** one thread per wish, not one rolling conversation
     across all of a partner's wishes. Keeps context tight per wish,
     makes the win/lose transition unambiguous, and matches the
@@ -116,6 +117,12 @@ a code but before the partner confirms their side, show a waiting
 state ("waiting for [partner] to confirm") rather than leaving the
 screen looking unchanged.
 
+**Unlinking:** nothing is deleted, so an accidental unlink or a couple
+getting back together loses nothing; wins and guesses come back when
+the same two people pair again. Every unlink button first shows a
+confirmation: "You'll stop seeing each other's wishes. Nothing is
+deleted: your wins and guesses come back if you pair again."
+
 ---
 
 ## Guess chat with AI screen
@@ -126,10 +133,10 @@ partner wish.
 **Layout (top to bottom):**
 
 1. **Header** — back arrow, wish/partner label, guesses-remaining
-   counter (top right). **Resolved:** guesses are capped, 5 by default
-   (make it a tweakable value, not hardcoded) — the cap is what makes
-   the reveal a real payoff and gives the lose state a reason to
-   exist.
+   counter ("⚡ N left", top right). **Resolved:** guesses are capped at
+   5 per round — the cap is what makes the reveal a real payoff and
+   gives the lose state a reason to exist. New guesses arrive 24 hours
+   after they run out. The AI Worker keeps the count, not the app.
 2. **Message thread** — standard chat bubbles, AI messages
    left-aligned, user messages right-aligned. Scrollable.
 3. **Input row** — text field + send button, pinned to bottom.
@@ -137,7 +144,9 @@ partner wish.
 **States to design for:**
 - AI "typing" / thinking indicator
 - Correct guess → transitions to Win/Lose reveal
-- Guesses exhausted (if capped) → transitions to Win/Lose reveal (loss)
+- Guesses exhausted → transitions to Win/Lose reveal (loss)
+- Reopened game → the saved messages and count are restored; a greeting
+  is only shown when there are no messages yet
 
 ---
 
@@ -158,10 +167,11 @@ layouts.
    photo. **Resolved:** after a loss the guesser must not learn the
    gift, so there is no card, name, note or photo.
 4. **Primary action button** — win only: "mark as gifted", replaced by
-   a "marked as gifted" confirmation once used. A loss has no primary
-   action.
+   a "marked as gifted" confirmation once used. After a loss, "new
+   guesses in 5h 12m" counts down under the mystery text; once it has
+   passed, a "try again" button opens the chat.
 5. **Back to home button** — secondary action, full width, below the
-   primary button (the only button after a loss).
+   primary button.
 
 ---
 

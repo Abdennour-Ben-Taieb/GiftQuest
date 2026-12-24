@@ -6,8 +6,11 @@ import '../models/gift.dart';
 import '../providers/guess_chat_providers.dart';
 import '../providers/user_providers.dart';
 import '../theme.dart';
+import '../utils/date_format.dart';
+import '../widgets/periodic_rebuild.dart';
 import '../widgets/sticker.dart';
 import '../widgets/wish_unavailable.dart';
+import 'guess_chat_screen.dart';
 import 'home_screen.dart';
 
 /// Shows the outcome of a finished guessing game. Deliberately re-derives
@@ -15,13 +18,16 @@ import 'home_screen.dart';
 /// snapshot of fields as constructor params: when pushed via
 /// `pushReplacement` straight off the chat screen it picks up that same
 /// (still-alive) controller instance instantly; when opened directly from
-/// Home for an already-resolved wish, a fresh instance spins up and its
-/// `_load()` re-derives the same state from the saved GameResult — either
+/// Home for a won or used-up wish, a fresh instance spins up and its
+/// `_load()` re-derives the same state from what the Worker saved — either
 /// way the screen ends up with the same data, with no duplicated state.
 class RevealScreen extends ConsumerStatefulWidget {
-  const RevealScreen({super.key, required this.args});
+  const RevealScreen({super.key, required this.args, this.wishLabel});
 
   final GuessChatArgs args;
+
+  /// Header label for the chat, if the wish is played again from here.
+  final String? wishLabel;
 
   @override
   ConsumerState<RevealScreen> createState() => _RevealScreenState();
@@ -36,6 +42,21 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
         .read(guessChatControllerProvider(widget.args).notifier)
         .markGifted();
     if (mounted) setState(() => _markingGifted = false);
+  }
+
+  void _playAgain() {
+    // The chat shares this controller; start it afresh so it resumes with the
+    // new guesses instead of the lost state.
+    ref.invalidate(guessChatControllerProvider(widget.args));
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => GuessChatScreen(
+          itemId: widget.args.itemId,
+          itemOwnerId: widget.args.itemOwnerId,
+          wishLabel: widget.wishLabel,
+        ),
+      ),
+    );
   }
 
   void _backToHome() {
@@ -112,6 +133,14 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
+                if (!won)
+                  _Refill(
+                    // Still "playing" here means the refill came through
+                    // between tapping the row and loading the game.
+                    refillAt: state.refillAt,
+                    ready: state.gameState == GameState.playing,
+                    onPlayAgain: _playAgain,
+                  ),
                 const SizedBox(height: 28),
                 // After a loss nothing about the gift may be shown.
                 if (won) ...[
@@ -160,6 +189,45 @@ String _winFlavorText(int guessCount, String partnerName) {
 
 String _loseFlavorText(int guessCount) {
   return "Out of guesses after $guessCount tries — it stays a mystery. For now.";
+}
+
+/// Counts down to the next guesses, then offers to play on.
+class _Refill extends StatelessWidget {
+  const _Refill({
+    required this.refillAt,
+    required this.ready,
+    required this.onPlayAgain,
+  });
+
+  final DateTime? refillAt;
+  final bool ready;
+  final VoidCallback onPlayAgain;
+
+  @override
+  Widget build(BuildContext context) {
+    return PeriodicRebuild(
+      builder: (context) {
+        final wait = refillAt?.difference(DateTime.now());
+        if (ready || (wait != null && wait <= Duration.zero)) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 28),
+            child: StickerButton(label: 'try again', onPressed: onPlayAgain),
+          );
+        }
+        if (wait == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'new guesses in ${formatTimeLeft(wait)}',
+            textAlign: TextAlign.center,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _ResultCard extends StatelessWidget {

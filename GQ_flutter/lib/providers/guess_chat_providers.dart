@@ -6,10 +6,12 @@ import '../config/game_config.dart';
 import '../models/chat_message.dart';
 import '../models/game_result.dart';
 import '../models/gift.dart';
+import '../models/play.dart';
 import '../services/ai_game_client.dart';
 import 'auth_providers.dart';
 import 'gifts_providers.dart';
 import 'pairing_providers.dart';
+import 'plays_providers.dart';
 
 final aiGameClientProvider = Provider<AiGameClient>((ref) {
   return AiGameClient(ref.watch(firebaseAuthProvider));
@@ -31,6 +33,8 @@ class GuessChatState {
     this.messages = const [],
     this.isLoading = true,
     this.gameState = GameState.playing,
+    this.left = GameConfig.maxGuesses,
+    this.refillAt,
     this.guessCount = 0,
     this.item,
     this.resultId,
@@ -41,14 +45,22 @@ class GuessChatState {
   final List<ChatMessage> messages;
   final bool isLoading;
   final GameState gameState;
+
+  /// Guesses left, as last reported by the Worker — never counted here.
+  final int left;
+
+  /// When new guesses arrive; only set once the game is lost.
+  final DateTime? refillAt;
+
+  /// Guesses made so far, over all rounds.
   final int guessCount;
 
   /// The wish being guessed — loaded once at start, kept around so the
   /// reveal screen has the title/hint/photo without a second fetch.
   final Gift? item;
 
-  /// The saved GameResult's doc id, once the game has ended — needed to
-  /// call markGifted from the reveal screen.
+  /// The GameResult's doc id, once the wish has been won — needed to call
+  /// markGifted from the reveal screen.
   final String? resultId;
   final bool gifted;
 
@@ -59,6 +71,8 @@ class GuessChatState {
     List<ChatMessage>? messages,
     bool? isLoading,
     GameState? gameState,
+    int? left,
+    DateTime? refillAt,
     int? guessCount,
     Gift? item,
     String? resultId,
@@ -69,6 +83,8 @@ class GuessChatState {
       messages: messages ?? this.messages,
       isLoading: isLoading ?? this.isLoading,
       gameState: gameState ?? this.gameState,
+      left: left ?? this.left,
+      refillAt: refillAt ?? this.refillAt,
       guessCount: guessCount ?? this.guessCount,
       item: item ?? this.item,
       resultId: resultId ?? this.resultId,
@@ -78,19 +94,18 @@ class GuessChatState {
   }
 }
 
+typedef _Progress = ({GameResult? win, Play? play});
+
 /// Drives a single guessing session against one of the partner's gifts.
-/// Mirrors the Kotlin app's GuessChatViewModel — greeting, guess/hint loop
-/// via the AI Worker, and saving the final result. One instance per (itemId,
-/// itemOwnerId) chat screen; state resets when the screen is popped
-/// (autoDispose) — which can happen during any await below, so each one is
+/// The AI Worker runs the game: it counts the guesses and saves the progress
+/// and the result, so this only resumes, displays and forwards guesses. One
+/// instance per (itemId, itemOwnerId) chat screen, dropped when the screen is
+/// popped (autoDispose) — which can happen during any await below, so each one is
 /// followed by a `ref.mounted` check before touching `ref` or `state`.
 class GuessChatController extends Notifier<GuessChatState> {
   GuessChatController(this.args);
 
   final GuessChatArgs args;
-
-  String get _guesserUid =>
-      ref.read(firebaseAuthProvider).currentUser?.uid ?? 'anon';
 
   @override
   GuessChatState build() {
@@ -100,7 +115,7 @@ class GuessChatController extends Notifier<GuessChatState> {
 
   Future<void> _load() async {
     Gift? item;
-    GameResult? existing;
+    _Progress progress;
     try {
       final gifts = await ref
           .read(giftsRepositoryProvider)
@@ -122,13 +137,7 @@ class GuessChatController extends Notifier<GuessChatState> {
         return;
       }
 
-      existing = await ref
-          .read(gameResultsRepositoryProvider)
-          .getResultForItem(
-            itemOwnerId: args.itemOwnerId,
-            itemId: args.itemId,
-            guesserUid: _guesserUid,
-          );
+      progress = await _fetchProgress();
       if (!ref.mounted) return;
     } catch (e) {
       developer.log('Could not load wish: $e', name: 'GiftQuest');
@@ -140,22 +149,59 @@ class GuessChatController extends Notifier<GuessChatState> {
       return;
     }
 
-    // `item` is only published together with the result: the reveal screen
+    // `item` is only published together with the progress: the reveal screen
     // renders as soon as it's set, and would show a loss until then.
-    if (existing != null) {
-      state = state.copyWith(
-        item: item,
-        isLoading: false,
-        gameState: existing.won ? GameState.won : GameState.lost,
-        guessCount: existing.guessCount,
-        resultId: existing.id,
-        gifted: existing.gifted,
-      );
-      return;
+    state = _resume(state.copyWith(item: item), progress);
+    if (state.gameState == GameState.playing && state.messages.isEmpty) {
+      await _sendGreeting();
     }
-    state = state.copyWith(item: item);
+  }
 
-    await _sendGreeting();
+  Future<_Progress> _fetchProgress() async {
+    final uid = ref.read(firebaseAuthProvider).currentUser?.uid;
+    if (uid == null) throw StateError('Signed out');
+    final (win, play) = await (
+      ref
+          .read(gameResultsRepositoryProvider)
+          .getWin(
+            itemOwnerId: args.itemOwnerId,
+            itemId: args.itemId,
+            guesserUid: uid,
+          ),
+      ref
+          .read(playsRepositoryProvider)
+          .getPlay(
+            guesserUid: uid,
+            ownerUid: args.itemOwnerId,
+            itemId: args.itemId,
+          ),
+    ).wait;
+    return (win: win, play: play);
+  }
+
+  /// [base] brought up to date with what the Worker has saved.
+  GuessChatState _resume(GuessChatState base, _Progress progress) {
+    final (:win, :play) = progress;
+    if (win != null) {
+      return base.copyWith(
+        isLoading: false,
+        gameState: GameState.won,
+        guessCount: win.guessCount,
+        resultId: win.id,
+        gifted: win.gifted,
+      );
+    }
+    if (play == null) return base.copyWith(isLoading: false);
+
+    final left = play.left;
+    return base.copyWith(
+      isLoading: false,
+      gameState: left > 0 ? GameState.playing : GameState.lost,
+      left: left,
+      refillAt: left > 0 ? null : play.refillAt,
+      guessCount: play.total,
+      messages: play.messages,
+    );
   }
 
   Future<void> _sendGreeting() async {
@@ -174,72 +220,99 @@ class GuessChatController extends Notifier<GuessChatState> {
     );
   }
 
-  /// Plays one guess. Returns null once it has been answered, or an error
-  /// message to show when the AI call failed — in which case the guess was
-  /// rolled back and doesn't count.
+  /// Plays one guess. Returns null once it has been dealt with, or an error
+  /// message to show when it didn't count and can be sent again.
   Future<String?> sendGuess(String text) async {
     if (state.gameState != GameState.playing || state.isLoading) return null;
     if (state.item == null) return null;
 
     final beforeThis = state;
-    final newGuessCount = state.guessCount + 1;
     state = state.copyWith(
-      guessCount: newGuessCount,
       messages: [...state.messages, ChatMessage(sender: Sender.user, text: text)],
       isLoading: true,
     );
 
-    final String reply;
-    final bool won;
+    final GuessOutcome outcome;
     try {
-      (:reply, :won) = await ref
+      outcome = await ref
           .read(aiGameClientProvider)
           .guess(
             ownerUid: args.itemOwnerId,
             itemId: args.itemId,
             message: text,
-            history: beforeThis.messages,
           );
     } on AiGameException catch (e) {
       if (!ref.mounted) return null;
-      state = beforeThis;
+      if (e.code == 'no-guesses') {
+        state = beforeThis.copyWith(
+          gameState: GameState.lost,
+          left: 0,
+          refillAt: e.refillAt,
+        );
+        return null;
+      }
+      final caughtUp =
+          _mayHaveMoved.contains(e.code) && await _catchUp(beforeThis, text);
+      if (caughtUp || !ref.mounted) return null;
+      if (state.isLoading) state = beforeThis;
       return e.message;
     }
     if (!ref.mounted) return null;
 
     state = state.copyWith(
       isLoading: false,
-      messages: [...state.messages, ChatMessage(sender: Sender.ai, text: reply)],
+      messages: [
+        ...state.messages,
+        ChatMessage(sender: Sender.ai, text: outcome.reply),
+      ],
+      gameState: outcome.won
+          ? GameState.won
+          : outcome.left > 0
+          ? GameState.playing
+          : GameState.lost,
+      left: outcome.left,
+      refillAt: outcome.refillAt,
+      guessCount: outcome.guessCount,
+      resultId: outcome.resultId,
     );
-
-    if (won) {
-      state = state.copyWith(gameState: GameState.won);
-      final resultId = await _saveResult(won: true);
-      if (!ref.mounted) return null;
-      state = state.copyWith(resultId: resultId);
-    } else if (newGuessCount >= GameConfig.maxGuesses) {
-      state = state.copyWith(gameState: GameState.lost);
-      final resultId = await _saveResult(won: false);
-      if (!ref.mounted) return null;
-      state = state.copyWith(resultId: resultId);
-    }
     return null;
   }
 
-  Future<String?> _saveResult({required bool won}) async {
+  /// Errors after which the saved game may be ahead of ours: the Worker says
+  /// so, or it may have saved the guess without its answer reaching us.
+  static const _mayHaveMoved = {
+    'already-won',
+    'try-again',
+    'timeout',
+    'offline',
+    'database',
+    'unknown',
+  };
+
+  /// Reloads the saved game after a failed guess. Returns whether the guess
+  /// turned out to be dealt with, so it must not be offered for resending.
+  Future<bool> _catchUp(GuessChatState beforeThis, String text) async {
+    final _Progress progress;
     try {
-      return await ref.read(gameResultsRepositoryProvider).saveGameResult(
-            itemId: args.itemId,
-            itemOwnerId: args.itemOwnerId,
-            guesserUid: _guesserUid,
-            guessCount: state.guessCount,
-            won: won,
-            difficulty: Difficulty.medium.name,
-          );
-    } catch (_) {
-      // Matches the Kotlin app: a failed save shouldn't break the game UI.
-      return null;
+      // Offline, Firestore itself would take ~10s to give up.
+      progress = await _fetchProgress().timeout(const Duration(seconds: 4));
+    } catch (e) {
+      developer.log('Could not reload the game: $e', name: 'GiftQuest');
+      return false;
     }
+    if (!ref.mounted) return false;
+
+    final (:win, :play) = progress;
+    if (win == null && (play?.total ?? 0) <= beforeThis.guessCount) {
+      return false;
+    }
+    state = _resume(beforeThis, progress);
+    if (state.gameState != GameState.playing) return true;
+    final lastGuess = state.messages.lastWhere(
+      (m) => m.sender == Sender.user,
+      orElse: () => const ChatMessage(sender: Sender.user, text: ''),
+    );
+    return lastGuess.text == text;
   }
 
   /// Called from the reveal screen once the guesser confirms they've

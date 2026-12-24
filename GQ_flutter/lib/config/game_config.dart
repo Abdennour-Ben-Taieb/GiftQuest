@@ -2,8 +2,8 @@
 class GameConfig {
   GameConfig._();
 
-  /// Guesses allowed per wish before the reveal auto-triggers as a loss.
-  /// Tweakable per the UI spec's "capped, 5 by default" resolution.
+  /// Guesses per round, for display until the AI Worker reports a count. The
+  /// Worker does the counting and has the same number; change both together.
   static const maxGuesses = 5;
 
   /// Characters per guess; the AI Worker rejects anything longer.

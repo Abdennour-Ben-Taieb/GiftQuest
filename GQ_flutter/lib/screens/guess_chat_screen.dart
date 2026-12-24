@@ -63,7 +63,7 @@ class _GuessChatScreenState extends ConsumerState<GuessChatScreen> {
     if (_navigated) return;
     _navigated = true;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => RevealScreen(args: _args)),
+      MaterialPageRoute(builder: (_) => RevealScreen(args: _args, wishLabel: widget.wishLabel)),
     );
   }
 
@@ -110,10 +110,12 @@ class _GuessChatScreenState extends ConsumerState<GuessChatScreen> {
           ),
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: Center(child: _GuessCountPill(guessCount: state.guessCount)),
-          ),
+          // Not known until the saved game has loaded.
+          if (state.item != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Center(child: _GuessesLeftPill(left: state.left)),
+            ),
         ],
       ),
       body: Column(
@@ -189,10 +191,10 @@ class _GuessChatScreenState extends ConsumerState<GuessChatScreen> {
   }
 }
 
-class _GuessCountPill extends StatelessWidget {
-  const _GuessCountPill({required this.guessCount});
+class _GuessesLeftPill extends StatelessWidget {
+  const _GuessesLeftPill({required this.left});
 
-  final int guessCount;
+  final int left;
 
   @override
   Widget build(BuildContext context) {
@@ -204,7 +206,7 @@ class _GuessCountPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        '⚡ $guessCount/${GameConfig.maxGuesses}',
+        '⚡ $left left',
         style: Theme.of(
           context,
         ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),

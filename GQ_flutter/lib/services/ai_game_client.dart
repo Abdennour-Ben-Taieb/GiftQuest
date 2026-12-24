@@ -7,17 +7,19 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
-import '../models/chat_message.dart';
 
 /// Thrown by [AiGameClient] whenever there is no usable AI reply. [message]
 /// is written for the user and safe to show as-is.
 class AiGameException implements Exception {
-  AiGameException(this.code) : message = _messageFor(code);
+  AiGameException(this.code, {this.refillAt}) : message = _messageFor(code);
 
   /// An error code from the Worker, or one of the client's own: `offline`,
   /// `timeout`, `unknown`.
   final String code;
   final String message;
+
+  /// Only with `no-guesses`: when new guesses arrive.
+  final DateTime? refillAt;
 
   static String _messageFor(String code) => switch (code) {
     'offline' => "Couldn't connect. Check your internet and try again!",
@@ -27,6 +29,9 @@ class AiGameException implements Exception {
     'ai-busy' => 'The AI is busy right now. Wait a moment and try again!',
     'ai' => "The AI didn't answer. Try again!",
     'too-long' => 'That guess is too long. Try a shorter one!',
+    'no-guesses' => "You're out of guesses for now.",
+    'already-won' => 'You already got this one!',
+    'try-again' => "That guess didn't go through. Try again!",
     'locked' => "This wish isn't unlocked yet.",
     'not-found' => 'This wish no longer exists.',
     'not-allowed' => "You can't play this wish. Are you still paired?",
@@ -41,8 +46,19 @@ class AiGameException implements Exception {
   String toString() => 'AiGameException($code)';
 }
 
+/// The Worker's answer to one guess. [guessCount] is the total over all
+/// rounds, [refillAt] is set when [left] is 0, [resultId] when [won].
+typedef GuessOutcome = ({
+  String reply,
+  bool won,
+  int left,
+  DateTime? refillAt,
+  int guessCount,
+  String? resultId,
+});
+
 /// Talks to our Cloudflare Worker (`worker/giftquest-ai.js`), which holds the
-/// AI key, reads the wish, builds the prompts and decides who won. Every
+/// AI key, runs the game, counts the guesses and saves the result. Every
 /// failure is thrown as an [AiGameException].
 class AiGameClient {
   AiGameClient(this._auth);
@@ -51,39 +67,46 @@ class AiGameClient {
 
   static final Uri _endpoint = Uri.parse(AppConfig.aiWorkerUrl);
 
-  Future<String> greeting() async {
-    final data = await _send({
-      'type': 'greeting',
-    }, timeout: const Duration(seconds: 8));
-    return data.reply;
+  Future<String> greeting() {
+    return _send(
+      {'type': 'greeting'},
+      parse: (data) => data['reply'] as String,
+      timeout: const Duration(seconds: 8),
+    );
   }
 
-  /// [history] is the conversation before [message], oldest first.
-  Future<({String reply, bool won})> guess({
+  Future<GuessOutcome> guess({
     required String ownerUid,
     required String itemId,
     required String message,
-    required List<ChatMessage> history,
   }) {
-    return _send({
-      'type': 'guess',
-      'ownerUid': ownerUid,
-      'itemId': itemId,
-      'message': message,
-      'history': [
-        for (final m in history)
-          {'role': m.sender == Sender.user ? 'user' : 'ai', 'text': m.text},
-      ],
-    }, timeout: const Duration(seconds: 35));
+    return _send(
+      {
+        'type': 'guess',
+        'ownerUid': ownerUid,
+        'itemId': itemId,
+        'message': message,
+      },
+      parse: (data) => (
+        reply: data['reply'] as String,
+        won: data['won'] as bool,
+        left: data['left'] as int,
+        refillAt: _parseDate(data['refillAt']),
+        guessCount: data['guessCount'] as int,
+        resultId: data['resultId'] as String?,
+      ),
+      timeout: const Duration(seconds: 35),
+    );
   }
 
   /// [timeout] covers the whole exchange, including fetching the ID token.
-  Future<({String reply, bool won})> _send(
+  Future<T> _send<T>(
     Map<String, Object> body, {
+    required T Function(Map<String, dynamic> data) parse,
     required Duration timeout,
   }) async {
     try {
-      return await _exchange(jsonEncode(body)).timeout(timeout);
+      return parse(await _exchange(jsonEncode(body)).timeout(timeout));
     } catch (e) {
       developer.log('AI call failed: $e', name: 'GiftQuest');
       throw switch (e) {
@@ -100,7 +123,7 @@ class AiGameClient {
     }
   }
 
-  Future<({String reply, bool won})> _exchange(String body) async {
+  Future<Map<String, dynamic>> _exchange(String body) async {
     var response = await _post(body);
     if (response.statusCode == 401) {
       response = await _post(body, refreshToken: true);
@@ -109,10 +132,8 @@ class AiGameClient {
     // Decoded by hand: `response.body` falls back to Latin-1 when a response
     // doesn't name its charset, which would garble accents and emoji.
     final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-    if (response.statusCode != 200) throw AiGameException(_errorCode(text));
-
-    final data = jsonDecode(text) as Map<String, dynamic>;
-    return (reply: data['reply'] as String, won: data['won'] as bool);
+    if (response.statusCode != 200) throw _errorFrom(text);
+    return jsonDecode(text) as Map<String, dynamic>;
   }
 
   Future<http.Response> _post(String body, {bool refreshToken = false}) async {
@@ -129,12 +150,18 @@ class AiGameClient {
   }
 
   /// Cloudflare's own error pages aren't JSON, so don't assume a code.
-  static String _errorCode(String text) {
+  static AiGameException _errorFrom(String text) {
     try {
-      if (jsonDecode(text) case {'error': final String code}) return code;
+      final data = jsonDecode(text);
+      if (data case {'error': final String code}) {
+        return AiGameException(code, refillAt: _parseDate(data['refillAt']));
+      }
     } on FormatException {
       // fall through
     }
-    return 'unknown';
+    return AiGameException('unknown');
   }
+
+  static DateTime? _parseDate(Object? value) =>
+      value is String ? DateTime.tryParse(value) : null;
 }

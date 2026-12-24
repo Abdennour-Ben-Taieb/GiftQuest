@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/auth_providers.dart';
-import '../providers/pairing_providers.dart';
 import '../providers/user_providers.dart';
+import '../widgets/unlink_dialog.dart';
 import 'login_screen.dart';
 import 'pairing_screen.dart';
 
@@ -13,35 +13,6 @@ import 'pairing_screen.dart';
 /// half-built features.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
-
-  Future<void> _confirmUnlink(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Unlink partner?'),
-        content: const Text(
-          "You'll stop seeing each other's wishlists, and your guesses "
-          'against their gifts will be cleared.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(
-              'Unlink',
-              style: TextStyle(color: Theme.of(dialogContext).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) {
-      await ref.read(pairingControllerProvider.notifier).unlink();
-    }
-  }
 
   Future<void> _signOut(BuildContext context, WidgetRef ref) async {
     await ref.read(authRepositoryProvider).signOut();
@@ -87,7 +58,7 @@ class SettingsScreen extends ConsumerWidget {
               icon: Icons.link_off,
               title: 'Unlink partner',
               titleColor: scheme.error,
-              onTap: () => _confirmUnlink(context, ref),
+              onTap: () => confirmUnlink(context, ref),
             )
           else
             _SettingsRow(

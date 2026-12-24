@@ -8,34 +8,8 @@ class GameResultsRepository {
   GameResultsRepository({FirebaseFirestore? firestore})
       : _fs = firestore ?? FirebaseFirestore.instance;
 
-  /// Returns the new result's document id.
-  Future<String> saveGameResult({
-    required String itemId,
-    required String itemOwnerId,
-    required String guesserUid,
-    required int guessCount,
-    required bool won,
-    required String difficulty,
-  }) async {
-    final doc = await _fs
-        .collection('users')
-        .doc(itemOwnerId)
-        .collection('gameResults')
-        .add({
-      'itemId': itemId,
-      'guesserUid': guesserUid,
-      'guessCount': guessCount,
-      'won': won,
-      'difficulty': difficulty,
-      'playedAt': Timestamp.fromDate(DateTime.now()),
-      'gifted': false,
-      'giftedAt': null,
-    });
-    return doc.id;
-  }
-
-  /// The guesser's saved result for a single item, or null if not played yet.
-  Future<GameResult?> getResultForItem({
+  /// The guesser's win for a single item, or null if it hasn't been won.
+  Future<GameResult?> getWin({
     required String itemOwnerId,
     required String itemId,
     required String guesserUid,
@@ -46,14 +20,15 @@ class GameResultsRepository {
         .collection('gameResults')
         .where('itemId', isEqualTo: itemId)
         .where('guesserUid', isEqualTo: guesserUid)
+        .where('won', isEqualTo: true)
         .limit(1)
         .get();
     if (snap.docs.isEmpty) return null;
     return GameResult.fromFirestore(snap.docs.first);
   }
 
-  /// Live list of everything [guesserUid] has played against [itemOwnerId]'s
-  /// gifts — used to badge the mystery-gift grid with guessed/not-started.
+  /// Live list of [guesserUid]'s results for [itemOwnerId]'s gifts — used to
+  /// mark the won ones in the partner list.
   Stream<List<GameResult>> streamResults({
     required String itemOwnerId,
     required String guesserUid,
@@ -91,27 +66,5 @@ class GameResultsRepository {
         .collection('gameResults')
         .doc(resultId)
         .update({'gifted': true, 'giftedAt': Timestamp.fromDate(DateTime.now())});
-  }
-
-  /// Deletes all game results where [guesserUid] guessed [partnerUid]'s gifts.
-  /// Used on unlink — mirrors PairingRepository.unlinkMe's cleanup behavior.
-  Future<void> deleteResultsForPartner({
-    required String guesserUid,
-    required String partnerUid,
-  }) async {
-    final results = await _fs
-        .collection('users')
-        .doc(partnerUid)
-        .collection('gameResults')
-        .where('guesserUid', isEqualTo: guesserUid)
-        .get();
-
-    if (results.docs.isEmpty) return;
-
-    final batch = _fs.batch();
-    for (final doc in results.docs) {
-      batch.delete(doc.reference);
-    }
-    await batch.commit();
   }
 }
