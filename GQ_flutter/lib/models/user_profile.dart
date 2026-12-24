@@ -20,6 +20,10 @@ class UserProfile {
   /// waiting for me to accept — the uid of the person requesting.
   final String? pendingPairRequestFrom;
 
+  /// Whether the Worker may send this user notifications. Missing means yes.
+  /// Changed only from Settings, so [toFirestore] leaves it out.
+  final bool notificationsOn;
+
   const UserProfile({
     required this.uid,
     this.name = '',
@@ -31,6 +35,7 @@ class UserProfile {
     this.myShareCode,
     this.pendingPairRequestTo,
     this.pendingPairRequestFrom,
+    this.notificationsOn = true,
   });
 
   bool get isLinked => linkedWith != null;
@@ -48,6 +53,7 @@ class UserProfile {
       myShareCode: data['myShareCode'] as String?,
       pendingPairRequestTo: data['pendingPairRequestTo'] as String?,
       pendingPairRequestFrom: data['pendingPairRequestFrom'] as String?,
+      notificationsOn: data['notificationsOn'] as bool? ?? true,
     );
   }
 
@@ -89,6 +95,7 @@ class UserProfile {
       pendingPairRequestTo: pendingPairRequestTo ?? this.pendingPairRequestTo,
       pendingPairRequestFrom:
           pendingPairRequestFrom ?? this.pendingPairRequestFrom,
+      notificationsOn: notificationsOn,
     );
   }
 }

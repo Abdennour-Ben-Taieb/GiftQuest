@@ -10,6 +10,7 @@
 //   { "type": "greeting" }                              -> { reply }
 //   { "type": "guess", "ownerUid", "itemId", "message" }
 //      -> { reply, won, left, refillAt, guessCount, resultId }
+//   { "type": "wish-added", "itemId" }                  -> { sent }
 // Errors come back as { "error": "<code>" }. "no-guesses" also has refillAt.
 //
 // A game in progress is users/{guesser}/plays/{ownerUid}_{itemId}. Only this
@@ -18,6 +19,9 @@
 //
 // The wish is read with the player's own token, so the Firestore rules decide
 // who may play. The prompt is built here, so this can't be used as a free AI.
+
+// Notifications go to the devices in users/{uid}/devices/{token}, unless the
+// user's notificationsOn is false. They never say which wish, or who won.
 
 const PROJECT = 'gift-guess-app';
 const MODEL_GREETING = 'openai/gpt-oss-20b';
@@ -30,6 +34,10 @@ const KEEP_MESSAGES = 40; // saved, so the chat can be reopened
 const PROMPT_MESSAGES = 20; // of those, how many the AI sees
 const PER_MINUTE = 20; // requests per player
 
+const MIN_HIDDEN = 3; // fewer hidden wishes would give away which one is being guessed
+const GUESS_PUSH_HOURS = 24; // at most one "is guessing" notification per this long
+const WISH_PUSH_MINUTES = 10; // adding several wishes sends one notification
+
 class Problem extends Error {
   constructor(status, code, extra) {
     super(code);
@@ -39,7 +47,7 @@ class Problem extends Error {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === 'GET') return json(200, { ok: true, hasKey: Boolean(env.GROQ_API_KEY), hasDatabase: Boolean(env.GOOGLE_SERVICE_ACCOUNT) });
     if (request.method !== 'POST') return json(405, { error: 'method' });
     try {
@@ -51,7 +59,13 @@ export default {
       if (body.type === 'greeting') {
         return json(200, { reply: await askGroq(env, MODEL_GREETING, GREETING, [], '__START__'), won: false });
       }
-      if (body.type === 'guess') return json(200, await guess(env, token, uid, body));
+      if (body.type === 'guess') {
+        const outcome = await guess(env, token, uid, body);
+        // After the reply, so a notification can't slow down or break a guess.
+        ctx.waitUntil(tellAboutGuess(env, uid, body.ownerUid).catch((e) => console.error('Push', e)));
+        return json(200, outcome);
+      }
+      if (body.type === 'wish-added') return json(200, { sent: await tellAboutWish(env, uid, body) });
       throw new Problem(400, 'bad-request');
     } catch (e) {
       if (e instanceof Problem) return json(e.status, { error: e.message, ...e.extra });
@@ -140,6 +154,85 @@ async function guess(env, token, uid, { ownerUid, itemId, message }) {
     messages: [...messages, { role: 'user', text }, { role: 'ai', text: reply }].slice(-KEEP_MESSAGES),
   }, unchanged)]);
   return { reply, won, left, refillAt: refillAt?.toISOString() ?? null, guessCount: total, resultId: null };
+}
+
+// ----------------------------------------------------------- notifications
+
+const nameOf = (profile) => (profile.nickname || profile.name || 'Your partner').slice(0, 40);
+
+/** The wisher learns that a guess was made, if that keeps the wish a secret. */
+async function tellAboutGuess(env, guesserUid, ownerUid) {
+  const db = await database(env);
+  const [guesser, wishes, results] = await Promise.all([
+    db.get(`users/${guesserUid}`),
+    db.list(`users/${ownerUid}/items`),
+    db.list(`users/${ownerUid}/gameResults`),
+  ]);
+  // Counted as the wisher sees it: a won wish still looks hidden to them.
+  const gifted = new Set(results.filter((r) => r.data.gifted === true).map((r) => r.data.itemId));
+  const hidden = wishes.filter((w) => !isLocked(w.data) && !gifted.has(w.id));
+  if (!guesser || hidden.length < MIN_HIDDEN) return false;
+  return notify(env, db, ownerUid, 'lastGuessAt', GUESS_PUSH_HOURS * 3600 * 1000, {
+    type: 'guessing',
+    title: 'Someone is getting curious 👀',
+    body: `${nameOf(guesser.data)} is trying to guess one of your wishes.`,
+  });
+}
+
+async function tellAboutWish(env, uid, { itemId }) {
+  if (typeof itemId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(itemId)) throw new Problem(400, 'bad-request');
+  const db = await database(env);
+  const [me, wish] = await Promise.all([db.get(`users/${uid}`), db.get(`users/${uid}/items/${itemId}`)]);
+  const partnerUid = me?.data.linkedWith;
+  if (!partnerUid || !wish || isLocked(wish.data)) return false;
+  const partner = await db.get(`users/${partnerUid}`);
+  if (partner?.data.linkedWith !== uid) return false;
+  return notify(env, db, partnerUid, 'lastWishAt', WISH_PUSH_MINUTES * 60 * 1000, {
+    type: 'wish-added',
+    title: 'A new wish is waiting 🎁',
+    body: `${nameOf(me.data)} hid a new wish. Can you guess it?`,
+  });
+}
+
+/** Sends to all of a user's devices, unless it's switched off or too soon. */
+async function notify(env, db, uid, lastField, pause, { type, title, body }) {
+  const statePath = `users/${uid}/notify/state`;
+  const [user, devices, state] = await Promise.all([db.get(`users/${uid}`), db.list(`users/${uid}/devices`), db.get(statePath)]);
+  if (!user || user.data.notificationsOn === false || !devices.length) return false;
+  const now = new Date();
+  if (state?.data[lastField] && now - state.data[lastField] < pause) return false;
+  try {
+    // Claimed before sending, so two guesses at once send one notification.
+    await db.commit([db.write(statePath, { ...state?.data, [lastField]: now }, state ? { updateTime: state.updateTime } : { exists: false })]);
+  } catch (e) {
+    if (e.message === 'try-again') return false;
+    throw e;
+  }
+
+  const token = await adminToken(env);
+  const sent = await Promise.all(devices.map(async (device) => {
+    const res = await fetch(`https://fcm.googleapis.com/v1/projects/${PROJECT}/messages:send`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: {
+          token: device.id,
+          notification: { title, body },
+          data: { type },
+          android: { priority: 'HIGH', notification: { channel_id: 'giftquest', tag: type } },
+        },
+      }),
+    });
+    if (res.ok) return true;
+    const details = await res.text();
+    if (res.status === 404 || details.includes('UNREGISTERED')) {
+      await db.commit([db.remove(`users/${uid}/devices/${device.id}`)]); // the app was uninstalled there
+    } else {
+      console.error('FCM', res.status, details);
+    }
+    return false;
+  }));
+  return sent.includes(true);
 }
 
 function isLocked(wish) {
@@ -312,6 +405,12 @@ async function database(env) {
       const doc = await res.json();
       return { data: fromFields(doc.fields), updateTime: doc.updateTime };
     },
+    /** Up to 300 documents of a collection. */
+    async list(path) {
+      const res = await fetch(`${DOCS}/${path}?pageSize=300`, { headers });
+      if (!res.ok) throw await failed(res);
+      return ((await res.json()).documents ?? []).map((d) => ({ id: d.name.split('/').pop(), data: fromFields(d.fields) }));
+    },
     async hasWon(ownerUid, itemId, uid) {
       const is = (field, value) => ({ fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toValue(value) } });
       const res = await post(`${DOCS}/users/${ownerUid}:runQuery`, {
@@ -326,7 +425,7 @@ async function database(env) {
     write: (path, data, currentDocument) => ({
       update: { name: `${ROOT}/${path}`, fields: toFields(data) }, ...(currentDocument && { currentDocument }),
     }),
-    remove: (path, currentDocument) => ({ delete: `${ROOT}/${path}`, currentDocument }),
+    remove: (path, currentDocument) => ({ delete: `${ROOT}/${path}`, ...(currentDocument && { currentDocument }) }),
     /** All writes happen, or none. */
     async commit(writes) {
       const res = await post(`${DOCS}:commit`, { writes });
@@ -353,7 +452,7 @@ async function adminToken(env) {
     iss: account.client_email,
     sub: account.client_email,
     aud: 'https://oauth2.googleapis.com/token',
-    scope: 'https://www.googleapis.com/auth/datastore',
+    scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging',
     iat: now,
     exp: now + 3600,
   }].map((part) => encode64(new TextEncoder().encode(JSON.stringify(part)))).join('.');

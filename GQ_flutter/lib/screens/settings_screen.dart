@@ -1,16 +1,17 @@
+import 'dart:developer' as developer;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/auth_providers.dart';
+import '../providers/notification_providers.dart';
 import '../providers/user_providers.dart';
 import '../widgets/unlink_dialog.dart';
 import 'login_screen.dart';
 import 'pairing_screen.dart';
 
 /// Dense bordered-row list per the CDS convention ("bordered rows, not
-/// rounded-rect cards"). Kept deliberately low-risk/low-scope: several rows
-/// are stubs with no backing infra (notifications, privacy) rather than
-/// half-built features.
+/// rounded-rect cards"). Privacy is a stub with nothing behind it yet.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -42,11 +43,7 @@ class SettingsScreen extends ConsumerWidget {
             subtitle: myProfile?.email,
           ),
           _SectionLabel('PREFERENCES'),
-          const _SettingsRow(
-            icon: Icons.notifications_outlined,
-            title: 'Notification preferences',
-            subtitle: 'Coming soon',
-          ),
+          const _NotificationsRow(),
           const _SettingsRow(
             icon: Icons.privacy_tip_outlined,
             title: 'Privacy',
@@ -75,6 +72,84 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () => _signOut(context, ref),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _NotificationsRow extends ConsumerStatefulWidget {
+  const _NotificationsRow();
+
+  @override
+  ConsumerState<_NotificationsRow> createState() => _NotificationsRowState();
+}
+
+class _NotificationsRowState extends ConsumerState<_NotificationsRow> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // The user may be coming back from the phone's settings.
+    _lifecycle = AppLifecycleListener(
+      onResume: () => ref.invalidate(notificationsBlockedProvider),
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<void> _set(String uid, bool on) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final users = ref.read(userRepositoryProvider);
+    if (on) _askPermission();
+    try {
+      // Offline this waits for the connection, but the switch moves at once:
+      // the profile stream includes writes that are still on their way.
+      await users.setNotificationsOn(uid, on);
+    } catch (e) {
+      developer.log('Saving notificationsOn failed: $e', name: 'GiftQuest');
+      if (!messenger.mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text("Couldn't save that. Try again.")),
+      );
+    }
+  }
+
+  /// The user is asking for notifications, so an earlier refusal doesn't
+  /// count here.
+  Future<void> _askPermission() async {
+    await ref.read(notificationServiceProvider).askPermission(again: true);
+    if (mounted) ref.invalidate(notificationsBlockedProvider);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final me = ref.watch(myProfileStreamProvider).value;
+    final blocked = ref.watch(notificationsBlockedProvider).value ?? false;
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: SwitchListTile(
+        secondary: Icon(
+          Icons.notifications_outlined,
+          color: scheme.onSurfaceVariant,
+        ),
+        title: Text('Notifications', style: TextStyle(color: scheme.onSurface)),
+        subtitle: Text(
+          blocked
+              ? "Android is blocking them. Allow GiftQuest in your phone's "
+                    'notification settings.'
+              : 'New wishes and guesses',
+        ),
+        value: me?.notificationsOn ?? true,
+        onChanged: me == null ? null : (on) => _set(me.uid, on),
       ),
     );
   }

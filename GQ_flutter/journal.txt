@@ -4,6 +4,35 @@ docs/GiftQuest_UI_Mockups.pdf" task. Newest entries at the bottom... actually ne
 top so it's readable without scrolling. Keep entries brief.
 
 ===============================================================================
+2026-12-24 — Push notifications
+===============================================================================
+
+New wishes and guesses now reach the partner's phone. Details in DEV_LOG.md; the
+UI spec is updated.
+flutter analyze: no issues. Debug APK built. Not run; iOS not built; the live
+Firestore rules not checked.
+
+To test by hand (two paired phones, A and B):
+- Fresh install on Android 13+: no permission question until paired, then once.
+  Refuse it, restart: not asked again. Settings says Android is blocking them.
+- Firebase console: users/{uid}/devices has one document per signed-in phone.
+- A adds a wish with B's app in the background: B gets it, with the gift icon in
+  purple and the name GiftQuest. Tapping opens the partner tab. Same with B's
+  app closed. With B's app open: a snackbar instead.
+- The Worker sends at most one wish notification per 10 minutes and one guess
+  notification per 24 hours. To test again sooner, clear the times in
+  users/{uid}/notify/state.
+- "Reveal now" on a manual wish notifies B; adding a locked one doesn't.
+- B guesses, and A has at least 3 hidden wishes: A gets "is trying to guess".
+  Tapping opens my wishes. With A's app open nothing shows.
+- Settings switch off: nothing arrives. Turn off only the GiftQuest channel in
+  Android: the subtitle changes when you come back.
+- Sign out: the device document is gone. Sign in as someone else on that phone:
+  only the new account's notifications arrive.
+- Sign out in airplane mode: Login opens within a few seconds.
+- Add a wish in airplane mode: no notification error, only the usual message.
+
+===============================================================================
 2026-12-24 — Unlinking keeps everything
 ===============================================================================
 

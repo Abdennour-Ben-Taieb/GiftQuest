@@ -30,14 +30,36 @@ String _displayName(UserProfile? profile, {String fallback = 'your partner'}) {
 }
 
 class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.initialTab = myWishesTab});
+
+  static const myWishesTab = 0;
+  static const partnerTab = 1;
+
+  final int initialTab;
 
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  int _tab = 0;
+  late int _tab = widget.initialTab;
+
+  @override
+  void initState() {
+    super.initState();
+    // Notifications only make sense with a partner, so that's when to ask
+    // for them. The service makes sure this happens only once.
+    ref.listenManual(
+      myProfileStreamProvider.select((profile) {
+        final me = profile.value;
+        return me != null && me.isLinked && me.notificationsOn;
+      }),
+      (_, wanted) {
+        if (wanted) ref.read(notificationServiceProvider).askPermission();
+      },
+      fireImmediately: true,
+    );
+  }
 
   void _openAccountMenu() {
     showModalBottomSheet<void>(

@@ -8,9 +8,16 @@ import '../config/app_config.dart';
 /// Wraps firebase_auth (email/password) and google_sign_in (Google),
 /// mirroring the Kotlin app's AuthRepository + SignUpViewModel Google flow.
 class AuthRepository {
-  AuthRepository({FirebaseAuth? auth, GoogleSignIn? googleSignIn})
-      : _auth = auth ?? FirebaseAuth.instance,
-        _googleSignIn = googleSignIn ?? GoogleSignIn.instance;
+  AuthRepository({
+    FirebaseAuth? auth,
+    GoogleSignIn? googleSignIn,
+    required this.beforeSignOut,
+  }) : _auth = auth ?? FirebaseAuth.instance,
+       _googleSignIn = googleSignIn ?? GoogleSignIn.instance;
+
+  /// Cleanup that needs the account to still be signed in. Must not throw,
+  /// and must limit its own time.
+  final Future<void> Function() beforeSignOut;
 
   final FirebaseAuth _auth;
   final GoogleSignIn _googleSignIn;
@@ -46,10 +53,12 @@ class AuthRepository {
     }
   }
 
-  /// Signs out of Firebase, then best-effort out of Google. The Google half
+  /// Takes this phone off the account's notifications, signs out of
+  /// Firebase, then best-effort out of Google. The Google half
   /// only clears the remembered account choice, so neither a failure nor a
   /// hang there may keep the caller from navigating to Login.
   Future<void> signOut() async {
+    await beforeSignOut();
     await _auth.signOut();
     try {
       await _signOutOfGoogle().timeout(const Duration(seconds: 3));

@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/gift.dart';
 import '../providers/auth_providers.dart';
 import '../providers/gifts_providers.dart';
+import '../providers/guess_chat_providers.dart';
 import '../services/cloudinary_service.dart';
 import '../utils/date_format.dart';
 import '../widgets/sticker.dart';
@@ -228,6 +229,7 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
     final uid = _requireUid(messenger);
     if (uid == null) return;
     final repo = ref.read(giftsRepositoryProvider);
+    final worker = ref.read(aiGameClientProvider);
 
     // Everything the write needs is read before the first await: the
     // controllers are disposed if the user leaves during the photo upload.
@@ -256,9 +258,9 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
       if (mounted) setState(() => _uploadingPhoto = false);
     }
 
-    final saved = await _tryWrite(messenger, () {
+    final saved = await _tryWrite(messenger, () async {
       if (existing == null) {
-        return repo.addGift(
+        final id = await repo.addGift(
           userId: uid,
           title: title,
           category: category,
@@ -270,8 +272,10 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
           visibility: visibility,
           unlockAt: unlockAt,
         );
+        // In here, so it also happens if the write finishes after the timeout.
+        unawaited(worker.wishAdded(id));
       } else {
-        return repo.updateGift(
+        await repo.updateGift(
           userId: uid,
           giftId: existing.id,
           title: title,
@@ -304,13 +308,13 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
     final uid = _requireUid(messenger);
     if (uid == null) return;
     final repo = ref.read(giftsRepositoryProvider);
+    final worker = ref.read(aiGameClientProvider);
 
     setState(() => _revealing = true);
-    final revealed = await _tryWrite(
-      messenger,
-      () => repo.revealNow(userId: uid, giftId: existing.id),
-      failureMessage: "Couldn't reveal this wish. Try again.",
-    );
+    final revealed = await _tryWrite(messenger, () async {
+      await repo.revealNow(userId: uid, giftId: existing.id);
+      unawaited(worker.wishAdded(existing.id));
+    }, failureMessage: "Couldn't reveal this wish. Try again.");
     if (revealed) {
       _showMessage(messenger, 'Revealed — your partner can guess it now.');
     }

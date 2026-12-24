@@ -4,6 +4,26 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## Push notifications
+
+The Worker (live, unchanged here) decides when to notify and sends through FCM. The app now keeps the list of phones, asks for the permission, and handles what arrives. Android only: on iOS the notification code does nothing.
+
+- `pubspec.yaml` — `firebase_messaging` 16.7.1. `firebase_core`, `firebase_auth` and `cloud_firestore` moved up within the same major version, because on iOS every Firebase plugin demands one exact SDK version and the old ones asked for a different one (12.17.0, now 12.19.3 everywhere).
+- `lib/services/notification_service.dart` (new) — saves this phone's token as `users/{uid}/devices/{token}` with `updatedAt`, on every start and when the token changes (the old document is then deleted). A failed save is retried when the app is reopened.
+- **Sign-out** (`AuthRepository.signOut`, used by both buttons) — first deletes the device document and the FCM token, 3 seconds at most. If the token couldn't be deleted, it is never saved for the next account: signing in deletes it first. This also covers the app being closed in between.
+- **Permission** — asked by Home once the user is paired and notifications are on. Never asked again after a refusal, unless the user turns the Settings switch on.
+- `lib/screens/settings_screen.dart` — a "Notifications" switch for `users/{uid}.notificationsOn`. The subtitle says when Android is blocking them, for the whole app or only our channel, and updates when returning from the phone's settings. The channel check needs native code, so `MainActivity` answers it.
+- **`wish-added`** — `addGift` returns the new id. The form tells the Worker after adding a wish and after "Reveal now", without waiting; errors are only logged.
+- **Android** — `MainActivity` creates the "giftquest" channel. The manifest has the default channel, icon (`ic_notification.xml`, the launcher gift with thicker lines) and color, and the label is now "GiftQuest".
+- `lib/main.dart` — "wish-added" shows a snackbar while the app is open; "guessing" shows nothing. A tap opens Home on the right tab, closing whatever was open. From a closed app, the splash plays and Home starts on that tab.
+
+**iOS, not done:** push needs an APNs key in Firebase and the push capability in Xcode. The Xcode project also still targets iOS 13, while the Firebase plugins need 15; they already did before this change.
+
+### Verification
+`flutter analyze` → no issues found. `flutter build apk --debug` → built; the merged manifest has the label, the defaults and `POST_NOTIFICATIONS`. Not run on a device, no notification sent, no iOS build (needs a Mac). The live Firestore rules aren't in the repo, so access to `devices` is unchecked.
+
+---
+
 ## Unlinking keeps everything
 
 Product change: an accidental unlink, or a couple getting back together, should lose nothing.

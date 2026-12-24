@@ -19,7 +19,8 @@ class GiftsRepository {
         .map((snap) => snap.docs.map(Gift.fromFirestore).toList());
   }
 
-  Future<void> addGift({
+  /// Returns the new wish's id.
+  Future<String> addGift({
     required String userId,
     required String title,
     required String category,
@@ -40,7 +41,7 @@ class GiftsRepository {
         : ((last.docs.first.data()['position'] as num?)?.toDouble() ?? -1.0) + 1.0;
 
     final now = DateTime.now();
-    await col.add({
+    final doc = await col.add({
       'title': title,
       'category': category,
       'price': price,
@@ -55,6 +56,7 @@ class GiftsRepository {
       'unlockAt': unlockAt == null ? null : Timestamp.fromDate(unlockAt),
       'revealedManually': false,
     });
+    return doc.id;
   }
 
   Future<void> updateGift({

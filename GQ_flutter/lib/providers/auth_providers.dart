@@ -10,6 +10,7 @@ import '../models/user_profile.dart';
 import '../repositories/auth_repository.dart';
 import '../repositories/user_repository.dart';
 import '../services/cloudinary_service.dart';
+import '../services/notification_service.dart';
 
 final firebaseAuthProvider =
     Provider<FirebaseAuth>((ref) => FirebaseAuth.instance);
@@ -20,10 +21,15 @@ final firestoreProvider =
 final googleSignInProvider =
     Provider<GoogleSignIn>((ref) => GoogleSignIn.instance);
 
+final notificationServiceProvider = Provider<NotificationService>((ref) {
+  return NotificationService(ref.watch(firestoreProvider));
+});
+
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   return AuthRepository(
     auth: ref.watch(firebaseAuthProvider),
     googleSignIn: ref.watch(googleSignInProvider),
+    beforeSignOut: ref.watch(notificationServiceProvider).unregister,
   );
 });
 

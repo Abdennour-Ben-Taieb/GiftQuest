@@ -184,10 +184,27 @@ doc and Sunset Pop tokens without a separate design mockup:
 - **Login / sign up:** email or Google auth, per the onboarding flow.
   Match component styles (buttons, inputs, sticker-shadow) established
   in the six mocked-up screens for consistency.
-- **Settings:** simple list — account, notification preferences,
-  privacy, unlink partner, logout. Bordered rows per the CDS "dense
+- **Settings:** simple list — account, notifications switch, privacy,
+  unlink partner, logout. Bordered rows per the CDS "dense
   lists: bordered rows, not rounded-rect cards" convention, consistent
   with the rest of the app.
+
+## Notifications
+
+The Worker decides when to send one. They never say which wish, or who
+won.
+
+| | New wish | Partner is guessing |
+|---|---|---|
+| Goes to | the guesser | the wisher |
+| App open | snackbar | nothing |
+| Tap opens Home on | the partner tab | my wishes |
+
+- **Permission:** asked once the user is paired, never at first launch.
+  After a refusal, only turning on the Settings switch asks again.
+- **Settings switch:** on by default. The subtitle says when Android is
+  blocking notifications.
+- **Look:** white gift icon on the app's purple, from "GiftQuest".
 
 ## Formerly open items, now resolved
 

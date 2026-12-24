@@ -28,6 +28,7 @@ export const collections = {
       dateOfBirth: { type: 'text', label: 'Date of birth (YYYY-MM-DD)' },
       photoUrl: { type: 'text', label: 'Photo URL' },
       linkedWith: { type: 'account', readOnly: true, label: 'Partner' },
+      notificationsOn: { type: 'bool', label: 'Notifications on (blank = on)' },
       pendingPairRequestTo: { type: 'account', readOnly: true, label: 'Request sent to' },
       pendingPairRequestFrom: { type: 'account', readOnly: true, label: 'Request from' },
     },
@@ -94,6 +95,22 @@ export const collections = {
       total: { type: 'number', label: 'Guesses so far' },
       updatedAt: { type: 'time', readOnly: true },
     },
+  },
+
+  devices: {
+    label: 'Devices',
+    path: 'users/*/devices', // one per signed-in phone; the id is its push token
+    canCreate: false,
+    columns: [],
+    fields: { updatedAt: { type: 'time', readOnly: true } },
+  },
+
+  notify: {
+    label: 'Last notified',
+    path: 'users/*/notify', // clear these times to allow a notification again
+    canCreate: false,
+    columns: ['lastGuessAt', 'lastWishAt'],
+    fields: { lastGuessAt: { type: 'time' }, lastWishAt: { type: 'time' } },
   },
 
   shareCodes: {

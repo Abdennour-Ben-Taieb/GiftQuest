@@ -11,4 +11,8 @@ class UserRepository {
   Future<void> saveUser(UserProfile profile) async {
     await _fs.collection('users').doc(profile.uid).set(profile.toFirestore());
   }
+
+  Future<void> setNotificationsOn(String uid, bool on) async {
+    await _fs.collection('users').doc(uid).update({'notificationsOn': on});
+  }
 }

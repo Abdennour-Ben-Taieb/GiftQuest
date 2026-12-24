@@ -99,6 +99,21 @@ class AiGameClient {
     );
   }
 
+  /// Lets the Worker tell the partner about a wish they can now guess. The
+  /// Worker decides whether to send anything. Never throws: the wish is
+  /// already saved, and the notification is only a bonus.
+  Future<void> wishAdded(String itemId) async {
+    try {
+      await _send(
+        {'type': 'wish-added', 'itemId': itemId},
+        parse: (_) {},
+        timeout: const Duration(seconds: 20),
+      );
+    } on AiGameException {
+      // Already logged by _send.
+    }
+  }
+
   /// [timeout] covers the whole exchange, including fetching the ID token.
   Future<T> _send<T>(
     Map<String, Object> body, {
