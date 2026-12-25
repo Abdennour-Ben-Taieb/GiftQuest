@@ -6,6 +6,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'account_writes.dart';
+
 /// What a notification is about: the `type` our Worker sends with it.
 enum NotificationType {
   wishAdded,
@@ -26,9 +28,10 @@ enum NotificationType {
 /// Android only for now: elsewhere every method does nothing, because iOS
 /// first needs an APNs key and the push capability.
 class NotificationService {
-  NotificationService(this._fs);
+  NotificationService(this._fs, this._writes);
 
   final FirebaseFirestore _fs;
+  final AccountWrites _writes;
 
   static bool get _supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -47,6 +50,10 @@ class NotificationService {
   /// must be deleted before another account can use this phone.
   bool _replaceToken = false;
 
+  /// Registrations run one after another: one that follows the creation of the
+  /// profile must not be skipped because an earlier one is still failing.
+  Future<void> _registrations = Future.value();
+
   Future<void>? _deletingToken;
   Future<void>? _unregistering;
   Future<void>? _askingPermission;
@@ -57,7 +64,7 @@ class NotificationService {
     if (!_started) {
       _started = true;
       _messaging.onTokenRefresh.listen(
-        _saveToken,
+        (token) => _enqueue(() => _saveToken(token)),
         onError: (Object e) => _log('Token refresh failed', e),
       );
       // Signed out from the start: an earlier sign-out may have failed to
@@ -79,8 +86,17 @@ class NotificationService {
 
   /// Saves this phone's token unless that's done already. Never throws; call
   /// it again (on resume) to retry after a failure.
-  Future<void> registerIfNeeded() async {
-    if (!_supported || _uid == null || _token != null) return;
+  Future<void> registerIfNeeded() => _enqueue(_register);
+
+  Future<void> _enqueue(Future<void> Function() job) =>
+      _registrations = _registrations
+          .then((_) => job().timeout(const Duration(minutes: 1)))
+          .catchError((Object e) => _log('Registration gave up', e));
+
+  Future<void> _register() async {
+    if (!_supported || _uid == null || _token != null || _writes.closed) {
+      return;
+    }
     final uid = _uid;
     try {
       if (_replaceToken) await _deleteToken();
@@ -91,16 +107,24 @@ class NotificationService {
     }
   }
 
+  /// Refuses if the profile doesn't exist on the server: the account may have
+  /// been deleted from another phone, or while the app was closed.
   Future<void> _saveToken(String token) async {
     final uid = _uid;
     if (uid == null || _replaceToken || token == _token) return;
     final old = _token;
     _token = token;
     try {
-      await Future.wait([
-        _device(uid, token).set({'updatedAt': FieldValue.serverTimestamp()}),
-        if (old != null) _device(uid, old).delete(),
-      ]);
+      await _writes.run(
+        () => _fs.runTransaction((tx) async {
+          final profile = await tx.get(_fs.collection('users').doc(uid));
+          if (!profile.exists) throw Exception('No profile yet, or any more');
+          tx.set(_device(uid, token), {
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          if (old != null) tx.delete(_device(uid, old));
+        }),
+      );
     } catch (e) {
       _log('Saving the notification token failed', e);
       if (_uid == uid && _token == token) _token = null;
@@ -110,19 +134,25 @@ class NotificationService {
   /// Call before signing out of Firebase, while the device document may still
   /// be deleted. Takes 3 seconds at most and never throws. A second call, from
   /// a double tap, waits for the first.
-  Future<void> unregister() =>
-      _unregistering ??= _unregister().whenComplete(() => _unregistering = null);
+  ///
+  /// With [accountDeleted] the device document is already gone, so only the
+  /// phone's own token is deleted.
+  Future<void> unregister({bool accountDeleted = false}) =>
+      _unregistering ??= _unregister(
+        accountDeleted,
+      ).whenComplete(() => _unregistering = null);
 
-  Future<void> _unregister() async {
+  Future<void> _unregister(bool accountDeleted) async {
     final uid = _uid;
     final token = _token;
-    if (!_supported || uid == null) return;
+    if (!_supported || (uid == null && !accountDeleted)) return;
     _uid = null;
     _token = null;
     _replaceToken = true;
     try {
       await Future.wait([
-        if (token != null) _device(uid, token).delete(),
+        if (uid != null && token != null && !accountDeleted)
+          _writes.run(() => _device(uid, token).delete()),
         _deleteToken(),
       ]).timeout(const Duration(seconds: 3));
     } catch (e) {

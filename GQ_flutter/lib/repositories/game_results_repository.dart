@@ -1,12 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/game_result.dart';
+import '../services/account_writes.dart';
 
 class GameResultsRepository {
   final FirebaseFirestore _fs;
+  final AccountWrites _writes;
 
-  GameResultsRepository({FirebaseFirestore? firestore})
-      : _fs = firestore ?? FirebaseFirestore.instance;
+  GameResultsRepository({
+    required FirebaseFirestore firestore,
+    required this._writes,
+  }) : _fs = firestore;
 
   /// The guesser's win for a single item, or null if it hasn't been won.
   Future<GameResult?> getWin({
@@ -60,11 +64,16 @@ class GameResultsRepository {
     required String itemOwnerId,
     required String resultId,
   }) async {
-    await _fs
+    final result = _fs
         .collection('users')
         .doc(itemOwnerId)
         .collection('gameResults')
-        .doc(resultId)
-        .update({'gifted': true, 'giftedAt': Timestamp.fromDate(DateTime.now())});
+        .doc(resultId);
+    await _writes.run(
+      () => result.update({
+        'gifted': true,
+        'giftedAt': Timestamp.fromDate(DateTime.now()),
+      }),
+    );
   }
 }

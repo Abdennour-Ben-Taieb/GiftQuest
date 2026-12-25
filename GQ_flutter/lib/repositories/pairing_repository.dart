@@ -1,11 +1,16 @@
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../services/account_writes.dart';
+
 class PairingRepository {
   final FirebaseFirestore _fs;
+  final AccountWrites _writes;
 
-  PairingRepository({FirebaseFirestore? firestore})
-      : _fs = firestore ?? FirebaseFirestore.instance;
+  PairingRepository({
+    required FirebaseFirestore firestore,
+    required this._writes,
+  }) : _fs = firestore;
 
   DocumentReference<Map<String, dynamic>> _userDoc(String uid) =>
       _fs.collection('users').doc(uid);
@@ -31,7 +36,7 @@ class PairingRepository {
     final batch = _fs.batch();
     batch.update(_userDoc(myUid), {'pendingPairRequestTo': partnerUid});
     batch.update(_userDoc(partnerUid), {'pendingPairRequestFrom': myUid});
-    await batch.commit();
+    await _writes.run(batch.commit);
 
     return partnerUid;
   }
@@ -51,7 +56,7 @@ class PairingRepository {
       'linkedWith': myUid,
       'pendingPairRequestTo': null,
     });
-    await batch.commit();
+    await _writes.run(batch.commit);
   }
 
   /// Declines an incoming request from [requesterUid] — no link is made.
@@ -62,7 +67,7 @@ class PairingRepository {
     final batch = _fs.batch();
     batch.update(_userDoc(myUid), {'pendingPairRequestFrom': null});
     batch.update(_userDoc(requesterUid), {'pendingPairRequestTo': null});
-    await batch.commit();
+    await _writes.run(batch.commit);
   }
 
   /// Cancels a request I sent that hasn't been accepted/declined yet.
@@ -73,7 +78,7 @@ class PairingRepository {
     final batch = _fs.batch();
     batch.update(_userDoc(myUid), {'pendingPairRequestTo': null});
     batch.update(_userDoc(partnerUid), {'pendingPairRequestFrom': null});
-    await batch.commit();
+    await _writes.run(batch.commit);
   }
 
   /// Unlinks the current user from their partner. Results and games in
@@ -87,10 +92,14 @@ class PairingRepository {
     if (partnerUid != null) {
       batch.update(_userDoc(partnerUid), {'linkedWith': null});
     }
-    await batch.commit();
+    await _writes.run(batch.commit);
   }
 
   /// Returns the user's existing share code, or generates + saves a new one.
+  ///
+  /// Throws if the profile doesn't exist. The transaction asks the server, not
+  /// the local copy: an account deleted from another phone, or while the app
+  /// was closed, can still be signed in here and must not get a new code.
   Future<String> ensureMyShareCode(String myUid) async {
     final existing = await _fs
         .collection('shareCodes')
@@ -103,7 +112,13 @@ class PairingRepository {
     }
 
     final code = _generateCode();
-    await _fs.collection('shareCodes').doc(code).set({'uid': myUid});
+    await _writes.run(
+      () => _fs.runTransaction((tx) async {
+        final profile = await tx.get(_userDoc(myUid));
+        if (!profile.exists) throw Exception('No profile for a share code');
+        tx.set(_fs.collection('shareCodes').doc(code), {'uid': myUid});
+      }),
+    );
     return code;
   }
 

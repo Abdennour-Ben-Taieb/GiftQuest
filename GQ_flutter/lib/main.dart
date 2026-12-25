@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'providers/auth_providers.dart';
+import 'providers/user_providers.dart';
+import 'repositories/auth_repository.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/splash_screen.dart';
@@ -30,6 +32,13 @@ int _tabFor(NotificationType? type) => switch (type) {
   NotificationType.wishAdded => HomeScreen.partnerTab,
   NotificationType.guessing || null => HomeScreen.myWishesTab,
 };
+
+/// Whether someone is signed in whose profile doesn't exist.
+final _profileMissingProvider = Provider<bool>((ref) {
+  if (ref.watch(currentUidProvider) == null) return false;
+  final profile = ref.watch(myProfileStreamProvider);
+  return profile.hasValue && !profile.isLoading && profile.value == null;
+});
 
 class MyApp extends ConsumerStatefulWidget {
   const MyApp({super.key, this.launchedBy});
@@ -57,10 +66,25 @@ class _MyAppState extends ConsumerState<MyApp> {
     // signed-in screen is mounted is already known when Home opens.
     ref.listenManual(
       currentUidProvider,
-      (_, uid) => notifications.setAccount(uid),
+      (previous, uid) {
+        notifications.setAccount(uid);
+        if (uid != null) {
+          ref.read(accountWritesProvider).signedIn(uid);
+        } else if (previous != null) {
+          _onSignedOut();
+        }
+      },
       fireImmediately: true,
     );
-    _lifecycle = AppLifecycleListener(onResume: notifications.registerIfNeeded);
+    ref.listenManual(_profileMissingProvider, (_, missing) {
+      if (missing) _checkLogin();
+    }, fireImmediately: true);
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        notifications.registerIfNeeded();
+        if (ref.read(_profileMissingProvider)) _checkLogin();
+      },
+    );
     _subscriptions
       ..add(notifications.received.listen(_onReceived))
       ..add(notifications.tapped.listen(_onTapped));
@@ -77,6 +101,58 @@ class _MyAppState extends ConsumerState<MyApp> {
 
   bool get _signedIn => ref.read(firebaseAuthProvider).currentUser != null;
 
+  /// Opens Login after a sign-out by Firebase itself, because the login is gone
+  /// or its session ended. The log out buttons and the account deletion open
+  /// Login on their own.
+  void _onSignedOut() {
+    final requested = ref.read(authRepositoryProvider).takeSignOutRequest();
+    if (requested || ref.read(accountWritesProvider).closed) return;
+    // Not from inside a provider's notification, which may come mid-build.
+    Future.microtask(() {
+      if (!mounted || _signedIn) return;
+      _navigatorKey.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+        (route) => false,
+      );
+      _messengerKey.currentState
+        ?..clearSnackBars()
+        ..showSnackBar(
+          const SnackBar(content: Text("You've been signed out.")),
+        );
+    });
+  }
+
+  bool _checkingLogin = false;
+
+  /// A missing profile can mean that the account was deleted: from another
+  /// phone, or while the app was closed. Firebase would only notice when the ID
+  /// token expires, up to an hour later. A new account has no profile yet
+  /// either, but its login exists, so nothing happens then.
+  Future<void> _checkLogin() async {
+    if (_checkingLogin) return;
+    _checkingLogin = true;
+    try {
+      final auth = ref.read(authRepositoryProvider);
+      final writes = ref.read(accountWritesProvider);
+      final uid = auth.uid;
+      // The login is deleted last, a moment after the profile.
+      for (var i = 0; i < 4; i++) {
+        if (i > 0) await Future<void>.delayed(const Duration(seconds: 5));
+        if (!mounted || uid == null || auth.uid != uid || writes.closed) return;
+        if (!ref.read(_profileMissingProvider)) return;
+        final login = await auth.checkLogin();
+        if (login != LoginStatus.gone) continue;
+        // Unless Firebase just signed out by itself. Leads to _onSignedOut.
+        if (auth.uid == uid && !writes.closed) {
+          await auth.signOut(accountDeleted: true);
+        }
+        return;
+      }
+    } finally {
+      _checkingLogin = false;
+    }
+  }
+
   /// "guessing" is ignored: it can wait until the app isn't in use.
   void _onReceived(RemoteMessage message) {
     if (!_signedIn) return;
@@ -87,6 +163,8 @@ class _MyAppState extends ConsumerState<MyApp> {
 
   void _onTapped(RemoteMessage message) {
     if (!_signedIn) return;
+    // The account is being deleted: nothing may close that screen.
+    if (ref.read(accountWritesProvider).closed) return;
     final tab = _tabFor(NotificationType.of(message));
     _navigatorKey.currentState?.pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => HomeScreen(initialTab: tab)),

@@ -4,6 +4,39 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## No more empty Home after the login is deleted
+
+If an account was deleted while the app was closed, or from another phone, Home stayed open and went blank once Firebase noticed, which can take up to an hour.
+
+- `lib/main.dart` — when the signed-in user has no profile, the app asks Firebase whether the login still exists: at once and up to 3 more times, 5 seconds apart, because the Worker deletes the login last. It asks again whenever the app is reopened. If the login is gone, the app signs out.
+- Any sign-out the user didn't ask for now opens Login with "You've been signed out.", including a session ended by a password change elsewhere. The log out buttons and the account deletion still open Login themselves (`AuthRepository.takeSignOutRequest`).
+- `AccountWrites.signedIn` — the write stop left by a deletion is now cleared when another account signs in, so a later sign-out of that account isn't mistaken for the deletion.
+
+### Verification
+`flutter analyze` → no issues found. APK not built, not run.
+
+---
+
+## Delete account
+
+Settings has a red "Delete account" row, last. The Worker (`delete-account`, live, unchanged here) does all the deleting; the app confirms who is asking, stops its own writes and finds out how it ended.
+
+- `lib/screens/delete_account_screen.dart` (new) — what is deleted, the word DELETE, then the password or Google. An account with both sign-in methods can use either. It can't be left while the deletion runs, and tapping a notification doesn't close it either.
+- `lib/providers/account_deletion_provider.dart` (new) — the steps and the error messages: check that the login still exists, reauthenticate, refresh the ID token, wait for writes already under way, call the Worker (60s).
+- **Identity** (`AuthRepository.reauthenticate`) — Firebase reauthentication, which can't switch accounts: another Google account is refused.
+- **Writes** (`lib/services/account_writes.dart`, new) — every Firestore write in the repositories and the notification service now goes through `AccountWrites.run`, which refuses while the account is being deleted and afterwards. It opens again after a failure, or when another account signs in. New writes must use it too.
+- **Missing profile** — the share code and the device token are now saved in a transaction that first checks on the server that the profile exists. This covers what a flag in memory can't: the app being closed during the deletion, or a second phone still signed in. Because a new account has no profile at first, sign-up registers for notifications again once the profile is saved, and registrations now run one after another.
+- **No answer** (timeout, dropped connection, unreadable reply) — the app asks Firebase whether the login still exists, up to 4 times over about 10 seconds. Gone means success. If Firebase can't be reached, the screen says the account may already be deleted and offers "Check again"; writes stay stopped, because anything queued offline would be sent later.
+- **Success** — deletes the FCM token without touching Firestore, signs out, opens Login with "Your account has been deleted".
+- `StickerButtonVariant.danger` (new) — the red button.
+
+**Known limit:** a wish photo still uploading when the deletion starts can stay on Cloudinary; the wish itself isn't saved.
+
+### Verification
+`flutter analyze` → no issues found. APK not built, not run, and the Worker wasn't called, so no account has been deleted with this yet.
+
+---
+
 ## Back arrow on the win and lose screens
 
 The "back to home" button is replaced by a back arrow in the top left, like the chat's. The button always opened a new Home on My Wishes; the arrow returns to the Home that is already open, so the user lands on the partner's list they came from.

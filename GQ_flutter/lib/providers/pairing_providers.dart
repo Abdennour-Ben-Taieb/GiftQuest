@@ -7,11 +7,17 @@ import 'auth_providers.dart';
 import 'stream_retry.dart';
 
 final gameResultsRepositoryProvider = Provider<GameResultsRepository>((ref) {
-  return GameResultsRepository(firestore: ref.watch(firestoreProvider));
+  return GameResultsRepository(
+    firestore: ref.watch(firestoreProvider),
+    writes: ref.watch(accountWritesProvider),
+  );
 });
 
 final pairingRepositoryProvider = Provider<PairingRepository>((ref) {
-  return PairingRepository(firestore: ref.watch(firestoreProvider));
+  return PairingRepository(
+    firestore: ref.watch(firestoreProvider),
+    writes: ref.watch(accountWritesProvider),
+  );
 });
 
 final _shareCodeProvider = FutureProvider.family<String, String>((ref, uid) {

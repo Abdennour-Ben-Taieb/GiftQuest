@@ -6,7 +6,10 @@ import 'auth_providers.dart';
 import 'stream_retry.dart';
 
 final giftsRepositoryProvider = Provider<GiftsRepository>((ref) {
-  return GiftsRepository(firestore: ref.watch(firestoreProvider));
+  return GiftsRepository(
+    firestore: ref.watch(firestoreProvider),
+    writes: ref.watch(accountWritesProvider),
+  );
 });
 
 /// Live gifts for the given uid, ordered by position.

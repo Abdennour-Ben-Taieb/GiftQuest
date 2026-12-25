@@ -189,9 +189,28 @@ doc and Sunset Pop tokens without a separate design mockup:
   Match component styles (buttons, inputs, sticker-shadow) established
   in the six mocked-up screens for consistency.
 - **Settings:** simple list — account, notifications switch, privacy,
-  unlink partner, logout. Bordered rows per the CDS "dense
-  lists: bordered rows, not rounded-rect cards" convention, consistent
-  with the rest of the app.
+  unlink partner, logout, and last a red "Delete account". Bordered
+  rows per the CDS "dense lists: bordered rows, not rounded-rect cards"
+  convention, consistent with the rest of the app.
+
+## Delete account screen
+
+1. **What happens** — login, profile, wishes, photos, guesses, wins and
+   share code are deleted for good; the partner is unlinked and keeps
+   their own account; gifts already marked as gifted keep that mark.
+2. **Type DELETE** — the buttons stay disabled until it matches exactly.
+3. **Confirm identity** — password for email accounts, Google sign-in
+   for Google accounts, either one if the account has both.
+
+**States:**
+- Running → full-screen progress, no back arrow, back gesture blocked.
+- Success → Login, with "Your account has been deleted".
+- Failure → the form again, with a friendly message above it. Closing
+  the Google dialog shows no message.
+- Connection lost, outcome unknown → "Your account may already be
+  deleted", with a "Check again" button and no way back.
+- Account deleted elsewhere (another phone, or while the app was
+  closed) → Login, with "You've been signed out."
 
 ## Notifications
 

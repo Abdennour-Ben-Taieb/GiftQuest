@@ -7,6 +7,7 @@ import '../providers/auth_providers.dart';
 import '../providers/notification_providers.dart';
 import '../providers/user_providers.dart';
 import '../widgets/unlink_dialog.dart';
+import 'delete_account_screen.dart';
 import 'login_screen.dart';
 import 'pairing_screen.dart';
 
@@ -70,6 +71,14 @@ class SettingsScreen extends ConsumerWidget {
             icon: Icons.logout,
             title: 'Log out',
             onTap: () => _signOut(context, ref),
+          ),
+          _SettingsRow(
+            icon: Icons.delete_forever_outlined,
+            title: 'Delete account',
+            titleColor: scheme.error,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const DeleteAccountScreen()),
+            ),
           ),
         ],
       ),

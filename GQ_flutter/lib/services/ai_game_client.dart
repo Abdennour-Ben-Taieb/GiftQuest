@@ -114,6 +114,19 @@ class AiGameClient {
     }
   }
 
+  /// Deletes the signed-in account and everything in it, for good. Needs a
+  /// sign-in from the last 5 minutes. `timeout`, `offline` and `unknown` don't
+  /// say whether it happened.
+  Future<void> deleteAccount() {
+    return _send(
+      {'type': 'delete-account'},
+      parse: (data) {
+        if (data['deleted'] != true) throw AiGameException('unknown');
+      },
+      timeout: const Duration(seconds: 60),
+    );
+  }
+
   /// [timeout] covers the whole exchange, including fetching the ID token.
   Future<T> _send<T>(
     Map<String, Object> body, {

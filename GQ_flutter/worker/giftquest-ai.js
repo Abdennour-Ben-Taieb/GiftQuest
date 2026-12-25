@@ -1,16 +1,21 @@
 // GiftQuest AI Worker: runs the guessing game, so the app holds no secrets
 // and can't change how many guesses are left.
 //
-// Setup: paste into a Cloudflare Worker, then add two secrets:
+// Setup: paste into a Cloudflare Worker, then add these secrets:
 //   GROQ_API_KEY             the Groq key
 //   GOOGLE_SERVICE_ACCOUNT   the whole Firebase service account JSON file
-// Opening the Worker's URL in a browser shows whether both are there.
+//   CLOUDINARY_KEY, CLOUDINARY_SECRET   to delete the photos of deleted accounts
+// Deleting accounts also needs two Firestore single-field index exemptions with
+// "Collection group" scope, ascending: gameResults.guesserUid, plays.ownerUid.
+// Opening the Worker's URL in a browser shows whether they are there.
 //
 // The app sends: Authorization: Bearer <Firebase ID token>, and one of
 //   { "type": "greeting" }                              -> { reply }
 //   { "type": "guess", "ownerUid", "itemId", "message" }
 //      -> { reply, won, left, refillAt, guessCount, resultId }
 //   { "type": "wish-added", "itemId" }                  -> { sent }
+//   { "type": "delete-account" }                        -> { deleted }
+//      Permanent. Needs a sign-in from the last 5 minutes, else "sign-in-again".
 // Errors come back as { "error": "<code>" }. "no-guesses" also has refillAt.
 //
 // A game in progress is users/{guesser}/plays/{ownerUid}_{itemId}. Only this
@@ -34,6 +39,9 @@ const KEEP_MESSAGES = 40; // saved, so the chat can be reopened
 const PROMPT_MESSAGES = 20; // of those, how many the AI sees
 const PER_MINUTE = 20; // requests per player
 
+const RECENT_SIGN_IN_MINUTES = 5; // to delete an account
+const CLOUDINARY_CLOUD = 'dyhybiueu';
+
 const MIN_HIDDEN = 3; // fewer hidden wishes would give away which one is being guessed
 const GUESS_PUSH_HOURS = 24; // at most one "is guessing" notification per this long
 const WISH_PUSH_MINUTES = 10; // adding several wishes sends one notification
@@ -48,12 +56,12 @@ class Problem extends Error {
 
 export default {
   async fetch(request, env, ctx) {
-    if (request.method === 'GET') return json(200, { ok: true, hasKey: Boolean(env.GROQ_API_KEY), hasDatabase: Boolean(env.GOOGLE_SERVICE_ACCOUNT) });
+    if (request.method === 'GET') return json(200, { ok: true, hasKey: Boolean(env.GROQ_API_KEY), hasDatabase: Boolean(env.GOOGLE_SERVICE_ACCOUNT), hasPhotos: Boolean(env.CLOUDINARY_KEY && env.CLOUDINARY_SECRET) });
     if (request.method !== 'POST') return json(405, { error: 'method' });
     try {
       if (!env.GROQ_API_KEY || !env.GOOGLE_SERVICE_ACCOUNT) throw new Problem(500, 'no-key');
       const token = (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '');
-      const uid = await verifyToken(token);
+      const { uid, signedInAt } = await verifyToken(token);
       limit(uid);
       const body = await readBody(request);
       if (body.type === 'greeting') {
@@ -66,6 +74,7 @@ export default {
         return json(200, outcome);
       }
       if (body.type === 'wish-added') return json(200, { sent: await tellAboutWish(env, uid, body) });
+      if (body.type === 'delete-account') return json(200, await deleteAccount(env, uid, signedInAt));
       throw new Problem(400, 'bad-request');
     } catch (e) {
       if (e instanceof Problem) return json(e.status, { error: e.message, ...e.extra });
@@ -154,6 +163,95 @@ async function guess(env, token, uid, { ownerUid, itemId, message }) {
     messages: [...messages, { role: 'user', text }, { role: 'ai', text: reply }].slice(-KEEP_MESSAGES),
   }, unchanged)]);
   return { reply, won, left, refillAt: refillAt?.toISOString() ?? null, guessCount: total, resultId: null };
+}
+
+// --------------------------------------------------------- account deletion
+
+/**
+ * Deletes everything about an account. All reading comes first and the login
+ * goes last, so after any failure the user is still signed in and can retry.
+ */
+async function deleteAccount(env, uid, signedInAt) {
+  if (Date.now() - signedInAt > RECENT_SIGN_IN_MINUTES * 60 * 1000) throw new Problem(403, 'sign-in-again');
+  const db = await database(env);
+  const mine = `users/${uid}`;
+  const LINKS = ['linkedWith', 'pendingPairRequestTo', 'pendingPairRequestFrom'];
+  const [me, subcollections, codes, wins, games, ...linked] = await Promise.all([
+    db.get(mine),
+    db.collectionsOf(mine),
+    db.where('shareCodes', 'uid', uid),
+    db.where('gameResults', 'guesserUid', uid, { everywhere: true }), // on anyone's wishes, exes included
+    db.where('plays', 'ownerUid', uid, { everywhere: true }), // others guessing this user's wishes
+    ...LINKS.map((field) => db.where('users', field, uid)),
+  ]);
+  const own = (await Promise.all(subcollections.map((id) => db.listAll(`${mine}/${id}`)))).flat();
+
+  await deletePhotos(env, db, me, own);
+
+  const writes = [];
+  // Other people: free them, and keep only that a gift was received.
+  const freed = new Map();
+  linked.forEach((docs, i) => docs.forEach((d) => freed.set(d.path, { ...freed.get(d.path), [LINKS[i]]: null })));
+  freed.delete(mine);
+  for (const [path, change] of freed) writes.push(db.patch(path, change));
+  for (const { path, data } of wins) {
+    if (path.startsWith(`${mine}/`)) continue; // deleted with the rest below
+    writes.push(db.remove(path));
+    if (data.gifted !== true) continue;
+    const at = data.giftedAt ?? new Date();
+    writes.push(db.write(`${path.slice(0, path.lastIndexOf('/'))}/gifted_${data.itemId}`, {
+      itemId: data.itemId, guesserUid: 'deleted', guessCount: 0, won: true, difficulty: 'medium', playedAt: at, gifted: true, giftedAt: at,
+    }));
+  }
+  for (const { path } of [...games.filter((d) => !d.path.startsWith(`${mine}/`)), ...codes, ...own]) writes.push(db.remove(path));
+  writes.push(db.remove(mine)); // last: a retry still finds the profile until then
+  for (let i = 0; i < writes.length; i += 400) await db.commit(writes.slice(i, i + 400));
+
+  await deleteLogin(env, uid);
+  return { deleted: true };
+}
+
+async function deleteLogin(env, uid) {
+  const res = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:delete`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await adminToken(env)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ localId: uid }),
+  });
+  if (res.ok) return;
+  const details = await res.text();
+  if (details.includes('USER_NOT_FOUND')) return;
+  console.error('Login', res.status, details);
+  throw new Problem(502, 'database');
+}
+
+/** The profile and wish photos, except any that the partner uses too. */
+async function deletePhotos(env, db, me, own) {
+  if (!env.CLOUDINARY_KEY || !env.CLOUDINARY_SECRET) {
+    console.error('Photos kept: no Cloudinary secrets');
+    return;
+  }
+  const idOf = (url) => {
+    const match = String(url ?? '').match(/^https?:\/\/res\.cloudinary\.com\/([^/]+)\/image\/upload\/(?:.*\/)?v\d+\/(.+?)(?:\.\w+)?$/);
+    return match?.[1] === CLOUDINARY_CLOUD ? decodeURIComponent(match[2]) : null;
+  };
+  const photos = new Set([me?.data.photoUrl, ...own.map((d) => d.data.photoUrl)].map(idOf).filter(Boolean));
+  const partnerUid = me?.data.linkedWith;
+  if (partnerUid && photos.size) {
+    const [partner, wishes] = await Promise.all([db.get(`users/${partnerUid}`), db.listAll(`users/${partnerUid}/items`)]);
+    for (const url of [partner?.data.photoUrl, ...wishes.map((w) => w.data.photoUrl)]) photos.delete(idOf(url));
+  }
+  const ids = [...photos];
+  for (let i = 0; i < ids.length; i += 100) {
+    const query = new URLSearchParams([...ids.slice(i, i + 100).map((id) => ['public_ids[]', id]), ['invalidate', 'true']]);
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD}/resources/image/upload?${query}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Basic ${btoa(`${env.CLOUDINARY_KEY}:${env.CLOUDINARY_SECRET}`)}` },
+    });
+    if (!res.ok) {
+      console.error('Cloudinary', res.status, await res.text());
+      throw new Problem(502, 'photos');
+    }
+  }
 }
 
 // ----------------------------------------------------------- notifications
@@ -411,6 +509,40 @@ async function database(env) {
       if (!res.ok) throw await failed(res);
       return ((await res.json()).documents ?? []).map((d) => ({ id: d.name.split('/').pop(), data: fromFields(d.fields) }));
     },
+    /** Every document of a collection, with its path. */
+    async listAll(path) {
+      const docs = [];
+      let page = '';
+      do {
+        const res = await fetch(`${DOCS}/${path}?pageSize=300${page && `&pageToken=${encodeURIComponent(page)}`}`, { headers });
+        if (!res.ok) throw await failed(res);
+        const body = await res.json();
+        for (const d of body.documents ?? []) docs.push({ path: d.name.slice(ROOT.length + 1), data: fromFields(d.fields) });
+        page = body.nextPageToken ?? '';
+      } while (page);
+      return docs;
+    },
+    async collectionsOf(path) {
+      const res = await post(`${DOCS}/${path}:listCollectionIds`, { pageSize: 100 });
+      if (!res.ok) throw await failed(res);
+      return (await res.json()).collectionIds ?? [];
+    },
+    /** Documents where a field has a value; `everywhere` looks under every user. */
+    async where(collectionId, field, value, { everywhere = false } = {}) {
+      const res = await post(`${DOCS}:runQuery`, {
+        structuredQuery: {
+          from: [{ collectionId, allDescendants: everywhere }],
+          where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toValue(value) } },
+        },
+      });
+      if (!res.ok) {
+        const details = await res.text();
+        console.error('Firestore query', res.status, details);
+        throw new Problem(502, details.includes('index') ? 'no-index' : 'database');
+      }
+      return (await res.json()).filter((r) => r.document)
+        .map(({ document: d }) => ({ path: d.name.slice(ROOT.length + 1), data: fromFields(d.fields) }));
+    },
     async hasWon(ownerUid, itemId, uid) {
       const is = (field, value) => ({ fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: toValue(value) } });
       const res = await post(`${DOCS}/users/${ownerUid}:runQuery`, {
@@ -424,6 +556,10 @@ async function database(env) {
     },
     write: (path, data, currentDocument) => ({
       update: { name: `${ROOT}/${path}`, fields: toFields(data) }, ...(currentDocument && { currentDocument }),
+    }),
+    /** Changes only these fields of a document that must still exist. */
+    patch: (path, data) => ({
+      update: { name: `${ROOT}/${path}`, fields: toFields(data) }, updateMask: { fieldPaths: Object.keys(data) }, currentDocument: { exists: true },
     }),
     remove: (path, currentDocument) => ({ delete: `${ROOT}/${path}`, ...(currentDocument && { currentDocument }) }),
     /** All writes happen, or none. */
@@ -452,7 +588,7 @@ async function adminToken(env) {
     iss: account.client_email,
     sub: account.client_email,
     aud: 'https://oauth2.googleapis.com/token',
-    scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging',
+    scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/identitytoolkit',
     iat: now,
     exp: now + 3600,
   }].map((part) => encode64(new TextEncoder().encode(JSON.stringify(part)))).join('.');
@@ -493,7 +629,7 @@ const decode64 = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(
 
 const encode64 = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 
-/** Checks a Firebase ID token and returns the player's uid. */
+/** Checks a Firebase ID token and returns who it belongs to. */
 async function verifyToken(token) {
   const refuse = () => new Problem(401, 'signed-out');
   const parts = token.split('.');
@@ -522,5 +658,5 @@ async function verifyToken(token) {
   const key = await crypto.subtle.importKey('jwk', { kty: jwk.kty, n: jwk.n, e: jwk.e }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
   const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature, new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
   if (!valid) throw refuse();
-  return claims.sub;
+  return { uid: claims.sub, signedInAt: claims.auth_time * 1000 };
 }

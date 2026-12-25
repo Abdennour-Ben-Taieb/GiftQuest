@@ -1,11 +1,15 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/gift.dart';
+import '../services/account_writes.dart';
 
 class GiftsRepository {
   final FirebaseFirestore _fs;
+  final AccountWrites _writes;
 
-  GiftsRepository({FirebaseFirestore? firestore})
-      : _fs = firestore ?? FirebaseFirestore.instance;
+  GiftsRepository({
+    required FirebaseFirestore firestore,
+    required this._writes,
+  }) : _fs = firestore;
 
   CollectionReference<Map<String, dynamic>> _itemsCol(String userId) =>
       _fs.collection('users').doc(userId).collection('items');
@@ -41,7 +45,7 @@ class GiftsRepository {
         : ((last.docs.first.data()['position'] as num?)?.toDouble() ?? -1.0) + 1.0;
 
     final now = DateTime.now();
-    final doc = await col.add({
+    final wish = {
       'title': title,
       'category': category,
       'price': price,
@@ -55,7 +59,8 @@ class GiftsRepository {
       'visibility': visibility.value,
       'unlockAt': unlockAt == null ? null : Timestamp.fromDate(unlockAt),
       'revealedManually': false,
-    });
+    };
+    final doc = await _writes.run(() => col.add(wish));
     return doc.id;
   }
 
@@ -72,7 +77,7 @@ class GiftsRepository {
     GiftVisibility visibility = GiftVisibility.onPairing,
     DateTime? unlockAt,
   }) async {
-    await _itemsCol(userId).doc(giftId).update({
+    final changes = {
       'title': title,
       'category': category,
       'price': price,
@@ -83,16 +88,21 @@ class GiftsRepository {
       'photoUrl': photoUrl,
       'visibility': visibility.value,
       'unlockAt': unlockAt == null ? null : Timestamp.fromDate(unlockAt),
-    });
+    };
+    await _writes.run(
+      () => _itemsCol(userId).doc(giftId).update(changes),
+    );
   }
 
   Future<void> deleteGift({required String userId, required String giftId}) async {
-    await _itemsCol(userId).doc(giftId).delete();
+    await _writes.run(() => _itemsCol(userId).doc(giftId).delete());
   }
 
   /// Owner-side early reveal for a `manual`-visibility wish.
   Future<void> revealNow({required String userId, required String giftId}) async {
-    await _itemsCol(userId).doc(giftId).update({'revealedManually': true});
+    await _writes.run(
+      () => _itemsCol(userId).doc(giftId).update({'revealedManually': true}),
+    );
   }
 
   Future<void> reorder({required String userId, required List<String> giftIdsInOrder}) async {
@@ -106,6 +116,6 @@ class GiftsRepository {
       });
     }
 
-    await batch.commit();
+    await _writes.run(batch.commit);
   }
 }

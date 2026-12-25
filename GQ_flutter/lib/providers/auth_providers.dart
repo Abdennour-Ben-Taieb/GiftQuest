@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/user_profile.dart';
 import '../repositories/auth_repository.dart';
 import '../repositories/user_repository.dart';
+import '../services/account_writes.dart';
 import '../services/cloudinary_service.dart';
 import '../services/notification_service.dart';
 
@@ -21,8 +22,18 @@ final firestoreProvider =
 final googleSignInProvider =
     Provider<GoogleSignIn>((ref) => GoogleSignIn.instance);
 
+final accountWritesProvider = Provider<AccountWrites>((ref) {
+  return AccountWrites(
+    ref.watch(firebaseAuthProvider),
+    ref.watch(firestoreProvider),
+  );
+});
+
 final notificationServiceProvider = Provider<NotificationService>((ref) {
-  return NotificationService(ref.watch(firestoreProvider));
+  return NotificationService(
+    ref.watch(firestoreProvider),
+    ref.watch(accountWritesProvider),
+  );
 });
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
@@ -34,7 +45,10 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
 });
 
 final userRepositoryProvider = Provider<UserRepository>((ref) {
-  return UserRepository(firestore: ref.watch(firestoreProvider));
+  return UserRepository(
+    firestore: ref.watch(firestoreProvider),
+    writes: ref.watch(accountWritesProvider),
+  );
 });
 
 final cloudinaryServiceProvider =
@@ -80,6 +94,7 @@ Future<void> _saveGoogleProfileIfNewUser(
   final displayName = user.displayName ?? '';
   final nameParts = displayName.split(' ').where((p) => p.isNotEmpty);
   final nickname = nameParts.isNotEmpty ? nameParts.first : '';
+  final notifications = ref.read(notificationServiceProvider);
 
   unawaited(
     ref
@@ -94,6 +109,8 @@ Future<void> _saveGoogleProfileIfNewUser(
             dateOfBirth: '',
           ),
         )
+        // The device token is only saved once there is a profile.
+        .then((_) => notifications.registerIfNeeded())
         .catchError((_) {}),
   );
 }
@@ -196,6 +213,8 @@ class SignUpController extends Notifier<AuthFormState> {
               dateOfBirth: dateOfBirth,
             ),
           );
+      // The device token is only saved once there is a profile.
+      unawaited(ref.read(notificationServiceProvider).registerIfNeeded());
 
       state = const AuthFormState();
       return true;

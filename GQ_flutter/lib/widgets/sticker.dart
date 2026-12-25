@@ -272,7 +272,7 @@ class _DashedRRectPainter extends CustomPainter {
   }
 }
 
-enum StickerButtonVariant { primary, secondary, outline }
+enum StickerButtonVariant { primary, secondary, outline, danger }
 
 /// Chunky pill/rounded button with the same sticker-shadow treatment as
 /// [StickerCard]. Used for every CTA across the app so buttons stay visually
@@ -314,6 +314,9 @@ class StickerButton extends StatelessWidget {
       case StickerButtonVariant.outline:
         fill = scheme.surfaceContainerHigh;
         textColor = scheme.onSurface;
+      case StickerButtonVariant.danger:
+        fill = scheme.error;
+        textColor = scheme.onError;
     }
 
     final content = isLoading

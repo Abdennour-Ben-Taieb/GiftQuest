@@ -4,6 +4,46 @@ docs/GiftQuest_UI_Mockups.pdf" task. Newest entries at the bottom... actually ne
 top so it's readable without scrolling. Keep entries brief.
 
 ===============================================================================
+2026-12-25 — No more empty Home after the login is deleted
+===============================================================================
+
+A phone whose account is gone now goes to Login by itself. Details in DEV_LOG.md.
+flutter analyze: no issues. APK not built, not run.
+
+To test by hand:
+- Same account on two phones, delete it on one: with the app open, the other goes
+  to Login within about 20 seconds, with "You've been signed out."
+- Close the app during a deletion, reopen it once it's done: the same.
+- Delete the account in the app: only "Your account has been deleted" shows.
+- Log out from Settings and from Home's account menu: Login, no message.
+- Sign up with a photo, by email, and with Google: never sent back to Login.
+
+===============================================================================
+2026-12-25 — Delete account
+===============================================================================
+
+Settings > Delete account. Details in DEV_LOG.md; the UI spec is updated.
+flutter analyze: no issues. APK not built, not run, Worker not called.
+
+To test by hand (use throwaway accounts, it is permanent):
+- The button stays grey until DELETE is typed exactly, and the password is filled.
+- Email account: wrong password gives a message and nothing is deleted.
+- Google account: closing the Google dialog returns to the form without an error;
+  another Google account is refused.
+- While it runs: no arrow, the back gesture does nothing.
+- Success, with Home left on the partner tab: Login opens with "Your account has
+  been deleted". In Firebase: no login, no users/{uid} (devices included), no new
+  shareCodes document.
+- The partner is unlinked, and a gift marked as gifted still says so.
+- Straight after, sign up on the same phone: share code, adding a wish and
+  notifications work (users/{uid}/devices has one document). Same with Google.
+- Airplane mode right after "Deleting your account..." appears: "Connection lost".
+  Go online, "Check again": Login if it was deleted, otherwise the form with a
+  message, and a retry works.
+- Close the app during the deletion and reopen it: no new share code or device
+  document appears. Same on a second phone that was signed in.
+
+===============================================================================
 2026-12-25 — Back arrow on the win and lose screens
 ===============================================================================
 
