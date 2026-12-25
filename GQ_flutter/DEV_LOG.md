@@ -4,6 +4,20 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## Back arrow on the win and lose screens
+
+The "back to home" button is replaced by a back arrow in the top left, like the chat's. The button always opened a new Home on My Wishes; the arrow returns to the Home that is already open, so the user lands on the partner's list they came from.
+
+- `lib/screens/reveal_screen.dart` — the arrow, "go back" on "wish not found" / "couldn't load", and the phone's back gesture all do the same normal pop. If nothing is underneath, a `PopScope` opens a new Home on the partner tab instead of closing the app.
+- The app bar is transparent and the body extends behind it, so the outcome tint reaches the top of the screen. The arrow also shows while the game loads.
+- The tinted background now always fills the screen. The full-width button was what stretched it, so without it the lose screen's tint would have shrunk to the width of the text.
+- Removed: `_backToHome` and the spacing around the button.
+
+### Verification
+`flutter analyze` → no issues found. `flutter build apk --debug` → built. Not run on a device.
+
+---
+
 ## Push notifications
 
 The Worker (live, unchanged here) decides when to notify and sends through FCM. The app now keeps the list of phones, asks for the permission, and handles what arrives. Android only: on iOS the notification code does nothing.

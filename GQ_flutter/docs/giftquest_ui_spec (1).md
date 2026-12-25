@@ -158,20 +158,24 @@ layouts.
 
 **Layout (top to bottom):**
 
-1. **Outcome icon** — large, centered, swaps per outcome (e.g. success
+1. **Header** — back arrow only, top left, as in the guess chat. No bar
+   behind it: the outcome tint runs to the top of the screen. The arrow
+   and the phone's back gesture both return to the Home already open, on
+   the tab the user came from (the partner's list). The "wish not found"
+   and "couldn't load" states go back the same way. There is no "back to
+   home" button.
+2. **Outcome icon** — large, centered, swaps per outcome (e.g. success
    icon/color for win, a more subdued icon/color for lose).
-2. **Headline** — outcome text ("you got it!" / "so close"), with a
+3. **Headline** — outcome text ("you got it!" / "so close"), with a
    short line naming how it went (e.g. "guessed in 3" / "out of
    guesses, it stays a mystery").
-3. **Result card** — win only: the gift's name, note (the hint) and
+4. **Result card** — win only: the gift's name, note (the hint) and
    photo. **Resolved:** after a loss the guesser must not learn the
    gift, so there is no card, name, note or photo.
-4. **Primary action button** — win only: "mark as gifted", replaced by
+5. **Primary action button** — win only: "mark as gifted", replaced by
    a "marked as gifted" confirmation once used. After a loss, "new
    guesses in 5h 12m" counts down under the mystery text; once it has
    passed, a "try again" button opens the chat.
-5. **Back to home button** — secondary action, full width, below the
-   primary button.
 
 ---
 

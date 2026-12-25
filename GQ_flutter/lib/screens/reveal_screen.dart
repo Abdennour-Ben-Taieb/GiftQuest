@@ -59,34 +59,54 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
     );
   }
 
-  void _backToHome() {
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
-      (route) => false,
+  /// Every way back (arrow, "go back", the phone's back gesture) is a normal
+  /// pop, which lands on the Home this was opened from. Only when there is
+  /// nothing underneath does [PopScope] block it, and a new Home opens.
+  void _onPopInvoked(bool didPop, Object? result) {
+    if (didPop) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => const HomeScreen(initialTab: HomeScreen.partnerTab),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    return PopScope<Object?>(
+      canPop: ModalRoute.canPopOf(context) ?? false,
+      onPopInvokedWithResult: _onPopInvoked,
+      child: Scaffold(
+        // No bar of its own, so the outcome tint runs behind the arrow.
+        extendBodyBehindAppBar: true,
+        appBar: AppBar(
+          leading: const BackButton(),
+          backgroundColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+        ),
+        body: _buildBody(context),
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
     final state = ref.watch(guessChatControllerProvider(widget.args));
     final item = state.item;
 
     final loadFailure = state.loadFailure;
     if (loadFailure != null) {
-      return Scaffold(
-        body: SafeArea(
-          child: WishUnavailable(
-            failure: loadFailure,
-            onRetry: () =>
-                ref.invalidate(guessChatControllerProvider(widget.args)),
-            onBack: _backToHome,
-          ),
+      return SafeArea(
+        child: WishUnavailable(
+          failure: loadFailure,
+          onRetry: () =>
+              ref.invalidate(guessChatControllerProvider(widget.args)),
+          onBack: () => Navigator.of(context).maybePop(),
         ),
       );
     }
 
     if (item == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const Center(child: CircularProgressIndicator());
     }
 
     final won = state.gameState == GameState.won;
@@ -99,82 +119,76 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
 
     final tint = won ? AppColors.success : scheme.error;
 
-    return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: RadialGradient(
-            center: Alignment.topCenter,
-            radius: 1.2,
-            colors: [tint.withValues(alpha: 0.16), scheme.surface],
-          ),
+    return Container(
+      // Fill the screen even when the content is narrow or short.
+      constraints: const BoxConstraints.expand(),
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment.topCenter,
+          radius: 1.2,
+          colors: [tint.withValues(alpha: 0.16), scheme.surface],
         ),
-        child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
-            child: Column(
-              children: [
-                StickerOutcomeIcon(
-                  icon: won ? Icons.card_giftcard_rounded : Icons.sentiment_dissatisfied_rounded,
-                  tint: tint,
-                  dashed: !won,
+      ),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            children: [
+              StickerOutcomeIcon(
+                icon: won ? Icons.card_giftcard_rounded : Icons.sentiment_dissatisfied_rounded,
+                tint: tint,
+                dashed: !won,
+              ),
+              const SizedBox(height: 24),
+              Text(
+                won ? 'you got it!' : 'so close',
+                style: Theme.of(context).textTheme.headlineLarge,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                won
+                    ? _winFlavorText(state.guessCount, partnerName)
+                    : _loseFlavorText(state.guessCount),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  color: scheme.onSurfaceVariant,
                 ),
-                const SizedBox(height: 24),
-                Text(
-                  won ? 'you got it!' : 'so close',
-                  style: Theme.of(context).textTheme.headlineLarge,
+              ),
+              if (!won)
+                _Refill(
+                  // Still "playing" here means the refill came through
+                  // between tapping the row and loading the game.
+                  refillAt: state.refillAt,
+                  ready: state.gameState == GameState.playing,
+                  onPlayAgain: _playAgain,
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  won
-                      ? _winFlavorText(state.guessCount, partnerName)
-                      : _loseFlavorText(state.guessCount),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                if (!won)
-                  _Refill(
-                    // Still "playing" here means the refill came through
-                    // between tapping the row and loading the game.
-                    refillAt: state.refillAt,
-                    ready: state.gameState == GameState.playing,
-                    onPlayAgain: _playAgain,
-                  ),
+              // After a loss nothing about the gift may be shown.
+              if (won) ...[
                 const SizedBox(height: 28),
-                // After a loss nothing about the gift may be shown.
-                if (won) ...[
-                  _ResultCard(item: item),
-                  const SizedBox(height: 28),
-                  if (state.gifted)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Text('🎁', style: TextStyle(fontSize: 18)),
-                        const SizedBox(width: 8),
-                        Text(
-                          'marked as gifted',
-                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                _ResultCard(item: item),
+                const SizedBox(height: 28),
+                if (state.gifted)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text('🎁', style: TextStyle(fontSize: 18)),
+                      const SizedBox(width: 8),
+                      Text(
+                        'marked as gifted',
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
-                      ],
-                    )
-                  else
-                    StickerButton(
-                      label: 'mark as gifted',
-                      isLoading: _markingGifted,
-                      onPressed: _markingGifted ? null : _markGifted,
-                    ),
-                  const SizedBox(height: 12),
-                ],
-                StickerButton(
-                  label: 'back to home',
-                  variant: StickerButtonVariant.outline,
-                  onPressed: _backToHome,
-                ),
+                      ),
+                    ],
+                  )
+                else
+                  StickerButton(
+                    label: 'mark as gifted',
+                    isLoading: _markingGifted,
+                    onPressed: _markingGifted ? null : _markGifted,
+                  ),
               ],
-            ),
+            ],
           ),
         ),
       ),

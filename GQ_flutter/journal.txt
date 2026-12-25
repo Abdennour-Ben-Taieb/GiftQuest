@@ -4,6 +4,25 @@ docs/GiftQuest_UI_Mockups.pdf" task. Newest entries at the bottom... actually ne
 top so it's readable without scrolling. Keep entries brief.
 
 ===============================================================================
+2026-12-25 — Back arrow on the win and lose screens
+===============================================================================
+
+The "back to home" button is gone; a back arrow returns to the open Home. Details
+in DEV_LOG.md; the UI spec is updated.
+flutter analyze: no issues. Debug APK: built. Not run.
+
+To test by hand:
+- Partner's list > a won wish > arrow: back on the partner's list, not My Wishes.
+  Same with the phone's back gesture, and with a used-up wish.
+- Win or lose from the chat, then go back: the partner's list, not the chat.
+- Lose screen > "try again" > arrow in the chat: the partner's list.
+- The green or red tint runs behind the arrow and the status bar, across the full
+  width, also on the lose screen during the countdown. Scroll on a small phone or
+  with large text: no solid bar appears.
+- Open a finished wish in airplane mode after a restart, or one that was just
+  deleted: if the error shows, the arrow and "go back" both return to the list.
+
+===============================================================================
 2026-12-24 — Push notifications
 ===============================================================================
 
