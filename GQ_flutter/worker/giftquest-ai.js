@@ -12,7 +12,10 @@
 // The app sends: Authorization: Bearer <Firebase ID token>, and one of
 //   { "type": "greeting" }                              -> { reply }
 //   { "type": "guess", "ownerUid", "itemId", "message" }
-//      -> { reply, won, left, refillAt, guessCount, resultId }
+//      -> { reply, won, left, refillAt, guessCount, resultId, wish }
+//   { "type": "wishes" }  the partner's wishes, in order
+//      -> { ownerUid, wishes: [{ itemId, createdAt, locked, unlockAt, won,
+//           gifted, resultId, guessCount, wish }] }
 //   { "type": "wish-added", "itemId" }                  -> { sent }
 //   { "type": "delete-account" }                        -> { deleted }
 //      Permanent. Needs a sign-in from the last 5 minutes, else "sign-in-again".
@@ -22,8 +25,11 @@
 // Worker writes it, only the guesser can read it, and a win replaces it with a
 // game result. A lost round leaves no trace the wisher could see.
 //
-// The wish is read with the player's own token, so the Firestore rules decide
-// who may play. The prompt is built here, so this can't be used as a free AI.
+// "wish" is { title, hint, photoUrl, category, price, currency, link }, and null
+// until the player has won it. Players can't read a partner's wishes in
+// Firestore, so this Worker must never send those details any earlier: it checks
+// itself that both accounts are paired. The prompt is built here too, so this
+// can't be used as a free AI.
 
 // Notifications go to the devices in users/{uid}/devices/{token}, unless the
 // user's notificationsOn is false. They never say which wish, or who won.
@@ -37,7 +43,8 @@ const GUESSES = 5; // per round
 const REFILL_HOURS = 24; // counted from the moment the guesses run out
 const KEEP_MESSAGES = 40; // saved, so the chat can be reopened
 const PROMPT_MESSAGES = 20; // of those, how many the AI sees
-const PER_MINUTE = 20; // requests per player
+const PER_MINUTE = 20; // guesses and other requests per player
+const LISTS_PER_MINUTE = 60;
 
 const RECENT_SIGN_IN_MINUTES = 5; // to delete an account
 const CLOUDINARY_CLOUD = 'dyhybiueu';
@@ -62,13 +69,17 @@ export default {
       if (!env.GROQ_API_KEY || !env.GOOGLE_SERVICE_ACCOUNT) throw new Problem(500, 'no-key');
       const token = (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '');
       const { uid, signedInAt } = await verifyToken(token);
-      limit(uid);
       const body = await readBody(request);
+      if (body.type === 'wishes') {
+        limit(`${uid} wishes`, LISTS_PER_MINUTE);
+        return json(200, await partnerWishes(env, uid));
+      }
+      limit(uid, PER_MINUTE);
       if (body.type === 'greeting') {
         return json(200, { reply: await askGroq(env, MODEL_GREETING, GREETING, [], '__START__'), won: false });
       }
       if (body.type === 'guess') {
-        const outcome = await guess(env, token, uid, body);
+        const outcome = await guess(env, uid, body);
         // After the reply, so a notification can't slow down or break a guess.
         ctx.waitUntil(tellAboutGuess(env, uid, body.ownerUid).catch((e) => console.error('Push', e)));
         return json(200, outcome);
@@ -100,28 +111,33 @@ async function readBody(request) {
 
 // Best effort: each Cloudflare server counts separately.
 const recent = new Map();
-function limit(uid) {
+function limit(who, most) {
   const now = Date.now();
   if (recent.size > 5000) recent.clear();
-  const times = (recent.get(uid) ?? []).filter((t) => now - t < 60000);
-  if (times.length >= PER_MINUTE) throw new Problem(429, 'slow-down');
-  recent.set(uid, [...times, now]);
+  const times = (recent.get(who) ?? []).filter((t) => now - t < 60000);
+  if (times.length >= most) throw new Problem(429, 'slow-down');
+  recent.set(who, [...times, now]);
 }
 
 // -------------------------------------------------------------------- game
 
-async function guess(env, token, uid, { ownerUid, itemId, message }) {
+async function guess(env, uid, { ownerUid, itemId, message }) {
   const isId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
   if (!isId(ownerUid) || !isId(itemId) || ownerUid === uid) throw new Problem(400, 'bad-request');
   if (typeof message !== 'string' || !message.trim()) throw new Problem(400, 'bad-request');
   if (message.length > MAX_MESSAGE) throw new Problem(413, 'too-long');
 
-  const wish = await readWish(token, ownerUid, itemId);
-  if (isLocked(wish)) throw new Problem(403, 'locked');
-
   const db = await database(env);
   const playPath = `users/${uid}/plays/${ownerUid}_${itemId}`;
-  const [saved, alreadyWon] = await Promise.all([db.get(playPath), db.hasWon(ownerUid, itemId, uid)]);
+  const [found, saved, alreadyWon] = await Promise.all([
+    db.get(`users/${ownerUid}/items/${itemId}`),
+    db.get(playPath),
+    db.hasWon(ownerUid, itemId, uid),
+    checkPaired(db, uid, ownerUid),
+  ]);
+  if (!found) throw new Problem(404, 'not-found');
+  const wish = found.data;
+  if (isLocked(wish)) throw new Problem(403, 'locked');
   if (alreadyWon) throw new Problem(409, 'already-won');
 
   const now = Date.now();
@@ -155,14 +171,14 @@ async function guess(env, token, uid, { ownerUid, itemId, message }) {
         itemId, guesserUid: uid, guessCount: total, won: true, difficulty: 'medium', playedAt: at, gifted: false, giftedAt: null,
       }),
     ]);
-    return { reply, won, left, refillAt: null, guessCount: total, resultId };
+    return { reply, won, left, refillAt: null, guessCount: total, resultId, wish: details(wish) };
   }
   if (left === 0) refillAt ??= new Date(now + REFILL_HOURS * 3600 * 1000);
   await db.commit([db.write(playPath, {
     ownerUid, itemId, left, refillAt, total, updatedAt: at,
     messages: [...messages, { role: 'user', text }, { role: 'ai', text: reply }].slice(-KEEP_MESSAGES),
   }, unchanged)]);
-  return { reply, won, left, refillAt: refillAt?.toISOString() ?? null, guessCount: total, resultId: null };
+  return { reply, won, left, refillAt: refillAt?.toISOString() ?? null, guessCount: total, resultId: null, wish: null };
 }
 
 // --------------------------------------------------------- account deletion
@@ -339,12 +355,55 @@ function isLocked(wish) {
   return false; // onPairing: the rules already checked that they are paired
 }
 
-async function readWish(token, ownerUid, itemId) {
-  const res = await fetch(`${DOCS}/users/${ownerUid}/items/${itemId}`, { headers: { Authorization: `Bearer ${token}` } });
-  if (res.status === 404) throw new Problem(404, 'not-found');
-  if (res.status === 401 || res.status === 403) throw new Problem(403, 'not-allowed');
-  if (!res.ok) throw new Problem(502, 'database');
-  return fromFields((await res.json()).fields);
+/** Both accounts must point at each other. Throws otherwise. */
+async function checkPaired(db, uid, partnerUid) {
+  const [me, partner] = await Promise.all([db.get(`users/${uid}`), db.get(`users/${partnerUid}`)]);
+  if (me?.data.linkedWith !== partnerUid || partner?.data.linkedWith !== uid) throw new Problem(403, 'not-allowed');
+}
+
+/** What a win reveals. */
+const details = (wish) => ({
+  title: wish.title ?? '',
+  hint: wish.hint ?? wish.note ?? '',
+  photoUrl: wish.photoUrl ?? null,
+  category: wish.category ?? '',
+  price: Number(wish.price) || 0,
+  currency: wish.currency ?? 'TND',
+  link: wish.link ?? '',
+});
+
+/** The partner's wishes as the player may see them. */
+async function partnerWishes(env, uid) {
+  const db = await database(env);
+  const ownerUid = (await db.get(`users/${uid}`))?.data.linkedWith;
+  if (!ownerUid) throw new Problem(403, 'not-allowed');
+  const [items, results] = await Promise.all([
+    db.listAll(`users/${ownerUid}/items`),
+    db.listAll(`users/${ownerUid}/gameResults`),
+    checkPaired(db, uid, ownerUid),
+  ]);
+  const idOf = ({ path }) => path.slice(path.lastIndexOf('/') + 1);
+  const wins = new Map(results.filter((r) => r.data.guesserUid === uid && r.data.won === true)
+    .map((r) => [r.data.itemId, { ...r.data, id: idOf(r) }]));
+  const order = (w) => (typeof w.data.position === 'number' ? w.data.position : Infinity);
+  const wishes = items.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0)).map((item) => {
+    const wish = item.data;
+    const itemId = idOf(item);
+    const win = wins.get(itemId);
+    const created = wish.createdAt ?? wish.createdAtMillis; // older wishes hold milliseconds
+    return {
+      itemId,
+      createdAt: created ? new Date(created).toISOString() : null,
+      locked: isLocked(wish),
+      unlockAt: wish.visibility === 'onDate' ? wish.unlockAt?.toISOString() ?? null : null,
+      won: Boolean(win),
+      gifted: win?.gifted === true,
+      resultId: win?.id ?? null,
+      guessCount: win?.guessCount ?? 0,
+      wish: win ? details(wish) : null,
+    };
+  });
+  return { ownerUid, wishes };
 }
 
 const GREETING = `You are a fun, witty gift-guessing game host.
