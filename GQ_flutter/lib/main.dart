@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'providers/auth_providers.dart';
+import 'providers/partner_wishes_provider.dart';
 import 'providers/user_providers.dart';
 import 'repositories/auth_repository.dart';
 import 'screens/home_screen.dart';
@@ -80,6 +81,7 @@ class _MyAppState extends ConsumerState<MyApp> {
       if (missing) _checkLogin();
     }, fireImmediately: true);
     _lifecycle = AppLifecycleListener(
+      onShow: _reloadPartnerWishes,
       onResume: () {
         notifications.registerIfNeeded();
         if (ref.read(_profileMissingProvider)) _checkLogin();
@@ -122,6 +124,9 @@ class _MyAppState extends ConsumerState<MyApp> {
     });
   }
 
+  /// Reloads the list now if it's on screen, otherwise when it next is.
+  void _reloadPartnerWishes() => ref.invalidate(partnerWishesProvider);
+
   bool _checkingLogin = false;
 
   /// A missing profile can mean that the account was deleted: from another
@@ -157,6 +162,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   void _onReceived(RemoteMessage message) {
     if (!_signedIn) return;
     if (NotificationType.of(message) != NotificationType.wishAdded) return;
+    _reloadPartnerWishes();
     final text = message.notification?.body ?? 'Your partner added a new wish.';
     _messengerKey.currentState?.showSnackBar(SnackBar(content: Text(text)));
   }
@@ -165,7 +171,9 @@ class _MyAppState extends ConsumerState<MyApp> {
     if (!_signedIn) return;
     // The account is being deleted: nothing may close that screen.
     if (ref.read(accountWritesProvider).closed) return;
-    final tab = _tabFor(NotificationType.of(message));
+    final type = NotificationType.of(message);
+    if (type == NotificationType.wishAdded) _reloadPartnerWishes();
+    final tab = _tabFor(type);
     _navigatorKey.currentState?.pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => HomeScreen(initialTab: tab)),
       (route) => false,

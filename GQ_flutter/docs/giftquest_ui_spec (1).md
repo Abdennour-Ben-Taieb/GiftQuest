@@ -52,8 +52,8 @@ core tabs.
   here yet."
 - Partner's-wishes tab before pairing → shows QR linking content
   instead of a wish list (see Pairing tab spec, below)
-- Loading state while Firestore stream resolves — simple skeleton/
-  placeholder rows, not a full-screen spinner
+- Loading state on the first load — simple skeleton/placeholder rows,
+  not a full-screen spinner
 
 ---
 
@@ -107,6 +107,15 @@ pairing state — not two separate screens/routes.
     row-tap entry point — a shared thread would leak clues across
     wishes.
 
+**Loading the list:** it comes from the AI Worker, not Firestore, and has
+no name, note, photo or price until a wish is won.
+- It isn't live. It reloads on pull-to-refresh, when returning to the
+  app, on a "new wish" notification, after a win or "mark as gifted",
+  and when a date lock passes. Never on a timer.
+- The current list stays visible while reloading. If that fails, it
+  stays and a snackbar says so. If the first load fails, the usual error
+  with "try again" shows.
+
 **Trigger for state change:** pairing confirmation is an external
 event (partner completes their side of the scan/code entry), not a
 local user action — implies this tile needs a Firestore stream
@@ -147,6 +156,7 @@ partner wish.
 - Guesses exhausted → transitions to Win/Lose reveal (loss)
 - Reopened game → the saved messages and count are restored; a greeting
   is only shown when there are no messages yet
+- Wish locked by the time it opens → "not unlocked yet", with "go back"
 
 ---
 

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/chat_message.dart';
-import '../models/gift.dart';
+import '../models/partner_wish.dart';
 import '../providers/guess_chat_providers.dart';
 import '../providers/user_providers.dart';
 import '../theme.dart';
@@ -91,7 +91,7 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
 
   Widget _buildBody(BuildContext context) {
     final state = ref.watch(guessChatControllerProvider(widget.args));
-    final item = state.item;
+    final details = state.details;
 
     final loadFailure = state.loadFailure;
     if (loadFailure != null) {
@@ -105,7 +105,7 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
       );
     }
 
-    if (item == null) {
+    if (state.wish == null) {
       return const Center(child: CircularProgressIndicator());
     }
 
@@ -163,9 +163,9 @@ class _RevealScreenState extends ConsumerState<RevealScreen> {
                   onPlayAgain: _playAgain,
                 ),
               // After a loss nothing about the gift may be shown.
-              if (won) ...[
+              if (won && details != null) ...[
                 const SizedBox(height: 28),
-                _ResultCard(item: item),
+                _ResultCard(details: details),
                 const SizedBox(height: 28),
                 if (state.gifted)
                   Row(
@@ -245,9 +245,9 @@ class _Refill extends StatelessWidget {
 }
 
 class _ResultCard extends StatelessWidget {
-  const _ResultCard({required this.item});
+  const _ResultCard({required this.details});
 
-  final Gift item;
+  final WishDetails details;
 
   @override
   Widget build(BuildContext context) {
@@ -263,15 +263,15 @@ class _ResultCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: scheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(12),
-              image: (item.photoUrl?.isNotEmpty ?? false)
+              image: (details.photoUrl?.isNotEmpty ?? false)
                   ? DecorationImage(
-                      image: NetworkImage(item.photoUrl!),
+                      image: NetworkImage(details.photoUrl!),
                       fit: BoxFit.cover,
                     )
                   : null,
             ),
             alignment: Alignment.center,
-            child: (item.photoUrl?.isNotEmpty ?? false)
+            child: (details.photoUrl?.isNotEmpty ?? false)
                 ? null
                 : Icon(Icons.card_giftcard_rounded, color: scheme.onSurfaceVariant),
           ),
@@ -289,15 +289,15 @@ class _ResultCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  item.title,
+                  details.title,
                   style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (item.hint.isNotEmpty) ...[
+                if (details.hint.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
-                    item.hint,
+                    details.hint,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),

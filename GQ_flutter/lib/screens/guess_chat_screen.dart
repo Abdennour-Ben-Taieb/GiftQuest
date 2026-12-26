@@ -78,7 +78,7 @@ class _GuessChatScreenState extends ConsumerState<GuessChatScreen> {
     final scheme = Theme.of(context).colorScheme;
     final state = ref.watch(guessChatControllerProvider(_args));
     final label = widget.wishLabel ?? 'this wish';
-    final createdAt = state.item?.createdAt;
+    final createdAt = state.wish?.createdAt;
 
     final loadFailure = state.loadFailure;
     if (loadFailure != null) {
@@ -111,7 +111,7 @@ class _GuessChatScreenState extends ConsumerState<GuessChatScreen> {
         ),
         actions: [
           // Not known until the saved game has loaded.
-          if (state.item != null)
+          if (state.wish != null)
             Padding(
               padding: const EdgeInsets.only(right: 16),
               child: Center(child: _GuessesLeftPill(left: state.left)),

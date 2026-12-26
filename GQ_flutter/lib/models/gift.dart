@@ -68,13 +68,12 @@ class Gift {
     this.revealedManually = false,
   });
 
-  /// Whether this wish is still locked (faded, not guessable) for the
-  /// partner. [isPaired] is required since `onPairing` wishes are locked
-  /// until the two accounts are linked.
-  bool isLocked({required bool isPaired}) {
+  /// Whether this wish still shows as locked in its owner's own list. An
+  /// `onPairing` wish never does. For the partner, the Worker decides.
+  bool get isLocked {
     switch (visibility) {
       case GiftVisibility.onPairing:
-        return !isPaired;
+        return false;
       case GiftVisibility.onDate:
         final unlock = unlockAt;
         if (unlock == null) return true;

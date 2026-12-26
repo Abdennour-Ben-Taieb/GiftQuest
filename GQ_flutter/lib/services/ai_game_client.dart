@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
+import '../models/partner_wish.dart';
 
 /// Thrown by [AiGameClient] whenever there is no usable AI reply. [message]
 /// is written for the user and safe to show as-is.
@@ -47,7 +48,8 @@ class AiGameException implements Exception {
 }
 
 /// The Worker's answer to one guess. [guessCount] is the total over all
-/// rounds, [refillAt] is set when [left] is 0, [resultId] when [won].
+/// rounds, [refillAt] is set when [left] is 0, [resultId] and [details] when
+/// [won].
 typedef GuessOutcome = ({
   String reply,
   bool won,
@@ -55,6 +57,7 @@ typedef GuessOutcome = ({
   DateTime? refillAt,
   int guessCount,
   String? resultId,
+  WishDetails? details,
 });
 
 /// Talks to our Cloudflare Worker (`worker/giftquest-ai.js`), which holds the
@@ -94,8 +97,28 @@ class AiGameClient {
         refillAt: _parseDate(data['refillAt']),
         guessCount: data['guessCount'] as int,
         resultId: data['resultId'] as String?,
+        details: switch (data['wish']) {
+          final Map<String, dynamic> wish => WishDetails.fromJson(wish),
+          _ => null,
+        },
       ),
       timeout: const Duration(seconds: 35),
+    );
+  }
+
+  /// The partner's wishes, in their order, with the answers only for the ones
+  /// already won. `not-allowed` when the accounts aren't paired.
+  Future<({String ownerUid, List<PartnerWish> wishes})> partnerWishes() {
+    return _send(
+      {'type': 'wishes'},
+      parse: (data) => (
+        ownerUid: data['ownerUid'] as String,
+        wishes: [
+          for (final wish in data['wishes'] as List)
+            PartnerWish.fromJson(wish as Map<String, dynamic>),
+        ],
+      ),
+      timeout: const Duration(seconds: 20),
     );
   }
 

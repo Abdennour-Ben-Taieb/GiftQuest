@@ -20,7 +20,23 @@ class WishUnavailable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final notFound = failure == WishLoadFailure.notFound;
+    final (icon, title, body) = switch (failure) {
+      WishLoadFailure.notFound => (
+        Icons.search_off_rounded,
+        'wish not found',
+        'It may have been deleted.',
+      ),
+      WishLoadFailure.locked => (
+        Icons.lock_outline,
+        'not unlocked yet',
+        "This wish can't be guessed for now.",
+      ),
+      WishLoadFailure.unavailable => (
+        Icons.cloud_off_outlined,
+        "couldn't load this wish",
+        'Check your connection and try again.',
+      ),
+    };
 
     return Center(
       child: Padding(
@@ -29,28 +45,26 @@ class WishUnavailable extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              notFound ? Icons.search_off_rounded : Icons.cloud_off_outlined,
+              icon,
               size: 48,
               color: scheme.onSurfaceVariant,
             ),
             const SizedBox(height: 20),
             Text(
-              notFound ? 'wish not found' : "couldn't load this wish",
+              title,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 8),
             Text(
-              notFound
-                  ? 'It may have been deleted.'
-                  : 'Check your connection and try again.',
+              body,
               textAlign: TextAlign.center,
               style: Theme.of(
                 context,
               ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 20),
-            if (!notFound) ...[
+            if (failure == WishLoadFailure.unavailable) ...[
               StickerButton(
                 label: 'try again',
                 onPressed: onRetry,

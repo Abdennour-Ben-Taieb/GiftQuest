@@ -9,7 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/gift.dart';
 import '../providers/auth_providers.dart';
 import '../providers/gifts_providers.dart';
-import '../providers/guess_chat_providers.dart';
+import '../providers/partner_wishes_provider.dart';
 import '../services/cloudinary_service.dart';
 import '../utils/date_format.dart';
 import '../widgets/sticker.dart';

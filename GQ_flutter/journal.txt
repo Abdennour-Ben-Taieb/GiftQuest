@@ -4,6 +4,34 @@ docs/GiftQuest_UI_Mockups.pdf" task. Newest entries at the bottom... actually ne
 top so it's readable without scrolling. Keep entries brief.
 
 ===============================================================================
+2026-12-26 — The partner's wishes come from the Worker
+===============================================================================
+
+The guesser's phone no longer reads the partner's wishes in Firestore. Details in
+DEV_LOG.md; the UI spec is updated.
+flutter analyze: no issues. APK not built, not run, Worker not called.
+
+To test by hand, before and again after changing the Firestore rules:
+- Partner tab: same order as the partner's own list, "wish #N", names only on won
+  wishes. Switching tabs doesn't show the loading rows again.
+- Pull down to refresh, also when the partner has no wishes. In airplane mode the
+  list stays and a snackbar shows. Start the app in airplane mode: the error with
+  "try again".
+- The partner adds or deletes a wish: it shows after a pull, after leaving the app
+  and coming back, or when the notification arrives with the app open.
+- A wish that unlocks on a date: it opens at that time with the list on screen.
+- Chat: "hidden since" shows. The wisher locks a wish while the old list is still
+  shown: the guess says it isn't unlocked yet.
+- Win: the reveal screen shows name, note and photo. Back: the row has the name.
+  Open it again: the same details. Mark as gifted still works.
+- Turn off the network right after sending the winning guess, then back on: the
+  win screen has the details, or "couldn't load this wish" and "try again" works.
+- Lose: nothing about the wish shows.
+- Accept a pairing request: the partner tab loads without an error.
+- Unlink, pair with someone else, or log in as someone else: never the old list.
+- My wishes: adding, editing, deleting and "Reveal now" work as before.
+
+===============================================================================
 2026-12-25 — No more empty Home after the login is deleted
 ===============================================================================
 

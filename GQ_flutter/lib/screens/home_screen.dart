@@ -4,14 +4,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/game_config.dart';
 import '../models/game_result.dart';
 import '../models/gift.dart';
+import '../models/partner_wish.dart';
 import '../models/play.dart';
 import '../models/user_profile.dart';
 import '../providers/auth_providers.dart';
 import '../providers/gifts_providers.dart';
 import '../providers/guess_chat_providers.dart';
 import '../providers/pairing_providers.dart';
+import '../providers/partner_wishes_provider.dart';
 import '../providers/plays_providers.dart';
 import '../providers/user_providers.dart';
+import '../services/ai_game_client.dart';
 import '../utils/date_format.dart';
 import '../widgets/periodic_rebuild.dart';
 import '../widgets/pill_toggle.dart';
@@ -61,6 +64,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// The list stays when a reload fails, so say that it may be out of date.
+  void _onPartnerWishes(AsyncValue<List<PartnerWish>> wishes) {
+    if (_tab != HomeScreen.partnerTab) return;
+    if (wishes.isLoading || !wishes.hasError || !wishes.hasValue) return;
+    final error = wishes.error;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            error is AiGameException && error.code == 'slow-down'
+                ? error.message
+                : "Couldn't refresh the list. Check your connection and try "
+                      'again.',
+          ),
+        ),
+      );
+  }
+
   void _openAccountMenu() {
     showModalBottomSheet<void>(
       context: context,
@@ -99,7 +121,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ? null
         : ref.watch(userProfileStreamProvider(partnerUid)).value;
     final partnerName = _displayName(partnerProfile);
-    final isPaired = partnerUid != null;
+    final PartnerWishesKey? wishesKey = uid == null || partnerUid == null
+        ? null
+        : (uid: uid, partnerUid: partnerUid);
+    if (wishesKey != null) {
+      // On either tab, so that switching tabs doesn't load the list again.
+      ref.listen(
+        partnerWishesProvider(wishesKey),
+        (_, wishes) => _onPartnerWishes(wishes),
+      );
+    }
 
     return Scaffold(
       floatingActionButton: _tab == 0
@@ -171,11 +202,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   Expanded(
                     child: _tab == 0
                         ? _MyWishesList(uid: uid, partnerName: partnerName)
-                        : (partnerUid != null
-                              ? _PartnerList(
-                                  partnerUid: partnerUid,
-                                  isPaired: isPaired,
-                                )
+                        : (wishesKey != null
+                              ? _PartnerList(wishesKey: wishesKey)
                               // Until the profile has loaded we don't know
                               // whether there's a partner, so don't offer to
                               // pair yet.
@@ -345,11 +373,7 @@ class _MyWishRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // Owner's own list: an onPairing wish is never "locked" from the
-    // owner's own point of view — only onDate/manual can hide it from them.
-    final ownerLocked = gift.visibility == GiftVisibility.onPairing
-        ? false
-        : gift.isLocked(isPaired: true);
+    final ownerLocked = gift.isLocked;
 
     late final String status;
     late final IconData icon;
@@ -385,33 +409,36 @@ class _MyWishRow extends StatelessWidget {
 }
 
 class _PartnerList extends ConsumerWidget {
-  const _PartnerList({required this.partnerUid, required this.isPaired});
+  const _PartnerList({required this.wishesKey});
 
-  final String partnerUid;
-  final bool isPaired;
+  final PartnerWishesKey wishesKey;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final giftsAsync = ref.watch(giftsStreamProvider(partnerUid));
+    final partnerUid = wishesKey.partnerUid;
+    final wishesAsync = ref.watch(partnerWishesProvider(wishesKey));
     final resultsAsync = ref.watch(gameResultsForOwnerProvider(partnerUid));
     final playsAsync = ref.watch(myPlaysProvider);
     final partnerProfile = ref.watch(userProfileStreamProvider(partnerUid)).value;
     final partnerName = _displayName(partnerProfile);
 
-    if (giftsAsync.isLoading || resultsAsync.isLoading || playsAsync.isLoading) {
+    // Unlike the others, a list that has loaded once stays while it reloads.
+    final wishes = wishesAsync.value;
+    if ((wishes == null && wishesAsync.isLoading) ||
+        resultsAsync.isLoading ||
+        playsAsync.isLoading) {
       return const _SkeletonList();
     }
-    if (giftsAsync.hasError || resultsAsync.hasError || playsAsync.hasError) {
+    if (wishes == null || resultsAsync.hasError || playsAsync.hasError) {
       return _ErrorState(
         onRetry: () {
-          ref.invalidate(giftsStreamProvider(partnerUid));
+          ref.invalidate(partnerWishesProvider(wishesKey));
           ref.invalidate(gameResultsForOwnerProvider(partnerUid));
           ref.invalidate(myPlaysProvider);
         },
       );
     }
 
-    final gifts = giftsAsync.value ?? const <Gift>[];
     final results = resultsAsync.value ?? const <GameResult>[];
     final wonIds = {
       for (final r in results)
@@ -421,65 +448,82 @@ class _PartnerList extends ConsumerWidget {
       for (final p in playsAsync.value ?? const <Play>[]) p.id: p,
     };
 
-    if (gifts.isEmpty) {
-      return _EmptyState(
-        headline: 'nothing to guess yet',
-        body: "$partnerName hasn't hidden any wishes yet.",
-      );
-    }
-
-    return PeriodicRebuild(
-      builder: (_) => ListView.separated(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        itemCount: gifts.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 4),
-        itemBuilder: (context, index) {
-          final gift = gifts[index];
-          return _PartnerWishRow(
-            gift: gift,
-            partnerUid: partnerUid,
-            isPaired: isPaired,
-            won: wonIds.contains(gift.id),
-            play:
-                playById[Play.idFor(ownerUid: partnerUid, itemId: gift.id)],
-            wishNumber: index + 1,
-          );
-        },
-      ),
+    return RefreshIndicator(
+      onRefresh: () async {
+        try {
+          ref.invalidate(partnerWishesProvider(wishesKey));
+          await ref.read(partnerWishesProvider(wishesKey).future);
+        } catch (_) {
+          // Home shows the snackbar.
+        }
+      },
+      child: wishes.isEmpty
+          ? CustomScrollView(
+              // Scrollable, so it can be pulled too.
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _EmptyState(
+                    headline: 'nothing to guess yet',
+                    body: "$partnerName hasn't hidden any wishes yet.",
+                  ),
+                ),
+              ],
+            )
+          : PeriodicRebuild(
+              builder: (_) => ListView.separated(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                itemCount: wishes.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 4),
+                itemBuilder: (context, index) {
+                  final wish = wishes[index];
+                  return _PartnerWishRow(
+                    wish: wish,
+                    partnerUid: partnerUid,
+                    won: wish.details != null || wonIds.contains(wish.itemId),
+                    play: playById[Play.idFor(
+                      ownerUid: partnerUid,
+                      itemId: wish.itemId,
+                    )],
+                    wishNumber: index + 1,
+                  );
+                },
+              ),
+            ),
     );
   }
 }
 
 class _PartnerWishRow extends StatelessWidget {
   const _PartnerWishRow({
-    required this.gift,
+    required this.wish,
     required this.partnerUid,
-    required this.isPaired,
     required this.won,
     required this.play,
     required this.wishNumber,
   });
 
-  final Gift gift;
+  final PartnerWish wish;
   final String partnerUid;
-  final bool isPaired;
   final bool won;
 
   /// The game in progress, or null if there is none.
   final Play? play;
   final int wishNumber;
 
-  GuessChatArgs get _args => (itemId: gift.id, itemOwnerId: partnerUid);
+  GuessChatArgs get _args => (itemId: wish.itemId, itemOwnerId: partnerUid);
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final locked = gift.isLocked(isPaired: isPaired);
     final anonymizedTitle = 'wish #$wishNumber';
 
-    if (locked) {
-      final label = gift.visibility == GiftVisibility.onDate && gift.unlockAt != null
-          ? 'unlocks ${formatShortDate(gift.unlockAt!)}'
+    if (wish.isLocked) {
+      final unlockAt = wish.unlockAt;
+      final label = unlockAt != null
+          ? 'unlocks ${formatShortDate(unlockAt)}'
           : 'locked';
       return _WishRow(
         faded: true,
@@ -496,7 +540,8 @@ class _PartnerWishRow extends StatelessWidget {
     if (won) {
       return _WishRow(
         leading: _IconSquare(icon: Icons.check_circle, color: scheme.secondary),
-        title: gift.title,
+        // Just won: the name comes with the reload that is under way.
+        title: wish.details?.title ?? anonymizedTitle,
         subtitle: 'you got this one',
         trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
         onTap: () => _openReveal(context, anonymizedTitle),
@@ -529,7 +574,7 @@ class _PartnerWishRow extends StatelessWidget {
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => GuessChatScreen(
-            itemId: gift.id,
+            itemId: wish.itemId,
             itemOwnerId: partnerUid,
             wishLabel: anonymizedTitle,
           ),

@@ -10,7 +10,7 @@ import '../services/account_writes.dart';
 import '../services/ai_game_client.dart';
 import '../services/notification_service.dart';
 import 'auth_providers.dart';
-import 'guess_chat_providers.dart';
+import 'partner_wishes_provider.dart';
 
 enum DeletionStep {
   /// Waiting for the user, possibly after a failure.

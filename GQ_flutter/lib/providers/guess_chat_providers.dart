@@ -5,17 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/game_config.dart';
 import '../models/chat_message.dart';
 import '../models/game_result.dart';
-import '../models/gift.dart';
+import '../models/partner_wish.dart';
 import '../models/play.dart';
 import '../services/ai_game_client.dart';
 import 'auth_providers.dart';
-import 'gifts_providers.dart';
 import 'pairing_providers.dart';
+import 'partner_wishes_provider.dart';
 import 'plays_providers.dart';
-
-final aiGameClientProvider = Provider<AiGameClient>((ref) {
-  return AiGameClient(ref.watch(firebaseAuthProvider));
-});
 
 typedef GuessChatArgs = ({String itemId, String itemOwnerId});
 
@@ -23,6 +19,9 @@ typedef GuessChatArgs = ({String itemId, String itemOwnerId});
 enum WishLoadFailure {
   /// Loaded fine, but the wish isn't there (e.g. its owner deleted it).
   notFound,
+
+  /// The wisher hasn't opened it for guessing yet.
+  locked,
 
   /// The wish or its saved result couldn't be fetched; worth retrying.
   unavailable,
@@ -36,7 +35,8 @@ class GuessChatState {
     this.left = GameConfig.maxGuesses,
     this.refillAt,
     this.guessCount = 0,
-    this.item,
+    this.wish,
+    this.details,
     this.resultId,
     this.gifted = false,
     this.loadFailure,
@@ -55,16 +55,19 @@ class GuessChatState {
   /// Guesses made so far, over all rounds.
   final int guessCount;
 
-  /// The wish being guessed — loaded once at start, kept around so the
-  /// reveal screen has the title/hint/photo without a second fetch.
-  final Gift? item;
+  /// The wish being guessed; null until loaded.
+  final PartnerWish? wish;
+
+  /// The answer, only once won.
+  final WishDetails? details;
 
   /// The GameResult's doc id, once the wish has been won — needed to call
   /// markGifted from the reveal screen.
   final String? resultId;
   final bool gifted;
 
-  /// Set when loading ended without a playable wish; [item] is then null.
+  /// Set when there is nothing to show: no playable wish, or a win whose
+  /// [details] couldn't be fetched.
   final WishLoadFailure? loadFailure;
 
   GuessChatState copyWith({
@@ -74,7 +77,8 @@ class GuessChatState {
     int? left,
     DateTime? refillAt,
     int? guessCount,
-    Gift? item,
+    PartnerWish? wish,
+    WishDetails? details,
     String? resultId,
     bool? gifted,
     WishLoadFailure? loadFailure,
@@ -86,7 +90,8 @@ class GuessChatState {
       left: left ?? this.left,
       refillAt: refillAt ?? this.refillAt,
       guessCount: guessCount ?? this.guessCount,
-      item: item ?? this.item,
+      wish: wish ?? this.wish,
+      details: details ?? this.details,
       resultId: resultId ?? this.resultId,
       gifted: gifted ?? this.gifted,
       loadFailure: loadFailure ?? this.loadFailure,
@@ -107,37 +112,27 @@ class GuessChatController extends Notifier<GuessChatState> {
 
   final GuessChatArgs args;
 
+  late PartnerWishesKey _listKey;
+
   @override
   GuessChatState build() {
+    _listKey = (
+      uid: ref.read(firebaseAuthProvider).currentUser?.uid ?? '',
+      partnerUid: args.itemOwnerId,
+    );
+    // Keeps the list from being disposed while it's being awaited.
+    ref.listen(partnerWishesProvider(_listKey), (_, _) {});
     Future.microtask(_load);
     return const GuessChatState(isLoading: true);
   }
 
   Future<void> _load() async {
-    Gift? item;
-    _Progress progress;
+    final PartnerWish? wish;
+    final _Progress progress;
     try {
-      final gifts = await ref
-          .read(giftsRepositoryProvider)
-          .streamGifts(args.itemOwnerId)
-          .first;
-      if (!ref.mounted) return;
-      for (final g in gifts) {
-        if (g.id == args.itemId) {
-          item = g;
-          break;
-        }
-      }
-
-      if (item == null) {
-        state = state.copyWith(
-          isLoading: false,
-          loadFailure: WishLoadFailure.notFound,
-        );
-        return;
-      }
-
       progress = await _fetchProgress();
+      if (!ref.mounted) return;
+      wish = await _findWish(won: progress.win != null);
       if (!ref.mounted) return;
     } catch (e) {
       developer.log('Could not load wish: $e', name: 'GiftQuest');
@@ -149,12 +144,54 @@ class GuessChatController extends Notifier<GuessChatState> {
       return;
     }
 
-    // `item` is only published together with the progress: the reveal screen
+    final won = progress.win != null;
+    final failure = wish == null
+        ? WishLoadFailure.notFound
+        : won && wish.details == null
+        ? WishLoadFailure.unavailable
+        : !won && wish.isLocked
+        ? WishLoadFailure.locked
+        : null;
+    if (failure != null) {
+      state = state.copyWith(isLoading: false, loadFailure: failure);
+      return;
+    }
+
+    // `wish` is only published together with the progress: the reveal screen
     // renders as soon as it's set, and would show a loss until then.
-    state = _resume(state.copyWith(item: item), progress);
+    state = _resume(
+      state.copyWith(wish: wish, details: wish?.details),
+      progress,
+    );
     if (state.gameState == GameState.playing && state.messages.isEmpty) {
       await _sendGreeting();
     }
+  }
+
+  /// This wish from the partner's list, or null if it isn't there. Uses the
+  /// list Home has loaded, unless that lacks the details of a [won] wish or
+  /// [reload] says it is out of date.
+  Future<PartnerWish?> _findWish({
+    required bool won,
+    bool reload = false,
+  }) async {
+    final provider = partnerWishesProvider(_listKey);
+    final list = ref.read(provider);
+    if (!reload) {
+      final known = _pick(list.value);
+      if (known != null && (!won || known.details != null)) return known;
+    }
+    final fresh = list.isLoading && !reload
+        ? ref.read(provider.future)
+        : ref.refresh(provider.future);
+    return _pick(await fresh);
+  }
+
+  PartnerWish? _pick(List<PartnerWish>? wishes) {
+    for (final wish in wishes ?? const <PartnerWish>[]) {
+      if (wish.itemId == args.itemId) return wish;
+    }
+    return null;
   }
 
   Future<_Progress> _fetchProgress() async {
@@ -224,7 +261,7 @@ class GuessChatController extends Notifier<GuessChatState> {
   /// message to show when it didn't count and can be sent again.
   Future<String?> sendGuess(String text) async {
     if (state.gameState != GameState.playing || state.isLoading) return null;
-    if (state.item == null) return null;
+    if (state.wish == null) return null;
 
     final beforeThis = state;
     state = state.copyWith(
@@ -259,8 +296,13 @@ class GuessChatController extends Notifier<GuessChatState> {
     }
     if (!ref.mounted) return null;
 
+    // The list reloads by itself once Firestore reports the new win.
     state = state.copyWith(
       isLoading: false,
+      details: outcome.details,
+      loadFailure: outcome.won && outcome.details == null
+          ? WishLoadFailure.unavailable
+          : null,
       messages: [
         ...state.messages,
         ChatMessage(sender: Sender.ai, text: outcome.reply),
@@ -306,6 +348,21 @@ class GuessChatController extends Notifier<GuessChatState> {
     if (win == null && (play?.total ?? 0) <= beforeThis.guessCount) {
       return false;
     }
+    if (win != null) {
+      // The winning answer never arrived, so the details come from the list.
+      WishDetails? details;
+      try {
+        details = (await _findWish(won: true, reload: true))?.details;
+      } catch (e) {
+        developer.log('Could not load the won wish: $e', name: 'GiftQuest');
+      }
+      if (!ref.mounted) return false;
+      // Without them the reveal screen offers to try again.
+      beforeThis = beforeThis.copyWith(
+        details: details,
+        loadFailure: details == null ? WishLoadFailure.unavailable : null,
+      );
+    }
     state = _resume(beforeThis, progress);
     if (state.gameState != GameState.playing) return true;
     final lastGuess = state.messages.lastWhere(
@@ -326,6 +383,7 @@ class GuessChatController extends Notifier<GuessChatState> {
             resultId: resultId,
           );
       if (!ref.mounted) return;
+      ref.invalidate(partnerWishesProvider(_listKey));
       state = state.copyWith(gifted: true);
     } catch (_) {
       // Leave gifted unset; the button remains tappable to retry.

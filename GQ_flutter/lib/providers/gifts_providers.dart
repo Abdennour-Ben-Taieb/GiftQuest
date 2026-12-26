@@ -12,7 +12,8 @@ final giftsRepositoryProvider = Provider<GiftsRepository>((ref) {
   );
 });
 
-/// Live gifts for the given uid, ordered by position.
+/// The signed-in user's own gifts, live and ordered by position. Never use it
+/// for the partner's: those come from `partnerWishesProvider`.
 final giftsStreamProvider =
     StreamProvider.family<List<Gift>, String>((ref, uid) {
   // Firestore ends a listener whose account signs out, so reopen it on every

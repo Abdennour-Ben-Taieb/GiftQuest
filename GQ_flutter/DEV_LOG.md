@@ -4,6 +4,26 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## The partner's wishes come from the Worker
+
+The guesser's phone used to read the partner's wishes from Firestore, which downloaded the answers. It now gets a list from the Worker (`wishes`, live, unchanged here) without names, notes, photos or prices until a wish is won. Nothing in the app reads a partner's `items` any more, so the Firestore rules can refuse it. The guesser's plays and wins still come from Firestore.
+
+- `lib/models/partner_wish.dart` (new) — `PartnerWish`, with `WishDetails` only once won. A date lock also ends by the phone's clock, so the row opens on time even if the reload fails.
+- `lib/services/ai_game_client.dart` — `partnerWishes()` (20s). A winning guess now carries the details.
+- `lib/providers/partner_wishes_provider.dart` (new) — the list, scoped to both uids. `aiGameClientProvider` moved here.
+- **Reloads:** pull-to-refresh, returning to the app, a "wish-added" notification (received or tapped), a new win in Firestore (also from another phone), "mark as gifted", and one timer for the next date lock. There is no polling. While another screen covers Home, the reload waits until the list is needed.
+- **Failures:** a failed reload keeps the list and shows a snackbar, only on the partner tab. A failed first load shows the usual error. Only "not paired" is retried by itself, 3 times within about 1.5 seconds, because the phone that accepts a request knows about the pairing slightly before the server.
+- `lib/providers/guess_chat_providers.dart` — the chat uses the `PartnerWish`. After a win whose answer was lost, the details come from a fresh list; if that fails, the reveal screen shows "couldn't load this wish" with a retry. Opening a wish that is locked shows "not unlocked yet".
+- `lib/screens/home_screen.dart` — Home loads the list on either tab, so switching tabs doesn't load it again. A wish just won shows as "wish #N" until the reload brings its name.
+- `Gift.isLocked` is now only about the wisher's own list, so its `isPaired` parameter is gone.
+
+**Before changing the rules:** app versions older than this one still read the partner's items, so their partner tab will stop working. Answers that a phone downloaded earlier can stay in its local Firestore cache until the app's data is cleared.
+
+### Verification
+`flutter analyze` → no issues found. APK not built, not run, Worker not called.
+
+---
+
 ## No more empty Home after the login is deleted
 
 If an account was deleted while the app was closed, or from another phone, Home stayed open and went blank once Firebase noticed, which can take up to an hour.
