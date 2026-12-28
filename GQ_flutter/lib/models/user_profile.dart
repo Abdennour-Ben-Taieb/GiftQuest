@@ -8,7 +8,6 @@ class UserProfile {
   final String nickname;
   final String email;
   final String? photoUrl;
-  final String dateOfBirth;
   final String? linkedWith; // partner's uid, or null if unpaired
   final String? myShareCode;
 
@@ -30,13 +29,25 @@ class UserProfile {
     this.nickname = '',
     this.email = '',
     this.photoUrl,
-    this.dateOfBirth = '',
     this.linkedWith,
     this.myShareCode,
     this.pendingPairRequestTo,
     this.pendingPairRequestFrom,
     this.notificationsOn = true,
   });
+
+  /// For a login that was left without a profile. The name is [displayName],
+  /// or else the part of [email] before the "@".
+  factory UserProfile.basic({
+    required String uid,
+    String? email,
+    String? displayName,
+  }) {
+    final address = email ?? '';
+    final given = displayName?.trim() ?? '';
+    final name = given.isNotEmpty ? given : address.split('@').first;
+    return UserProfile(uid: uid, name: name, nickname: name, email: address);
+  }
 
   bool get isLinked => linkedWith != null;
 
@@ -48,7 +59,6 @@ class UserProfile {
       nickname: data['nickname'] as String? ?? '',
       email: data['email'] as String? ?? '',
       photoUrl: data['photoUrl'] as String?,
-      dateOfBirth: data['dateOfBirth'] as String? ?? '',
       linkedWith: data['linkedWith'] as String?,
       myShareCode: data['myShareCode'] as String?,
       pendingPairRequestTo: data['pendingPairRequestTo'] as String?,
@@ -64,7 +74,6 @@ class UserProfile {
       'nickname': nickname,
       'email': email,
       'photoUrl': photoUrl,
-      'dateOfBirth': dateOfBirth,
       'linkedWith': linkedWith,
       'myShareCode': myShareCode,
       'pendingPairRequestTo': pendingPairRequestTo,
@@ -77,7 +86,6 @@ class UserProfile {
     String? nickname,
     String? email,
     String? photoUrl,
-    String? dateOfBirth,
     String? linkedWith,
     String? myShareCode,
     String? pendingPairRequestTo,
@@ -89,7 +97,6 @@ class UserProfile {
       nickname: nickname ?? this.nickname,
       email: email ?? this.email,
       photoUrl: photoUrl ?? this.photoUrl,
-      dateOfBirth: dateOfBirth ?? this.dateOfBirth,
       linkedWith: linkedWith ?? this.linkedWith,
       myShareCode: myShareCode ?? this.myShareCode,
       pendingPairRequestTo: pendingPairRequestTo ?? this.pendingPairRequestTo,

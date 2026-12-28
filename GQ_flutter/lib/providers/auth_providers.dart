@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -106,7 +107,6 @@ Future<void> _saveGoogleProfileIfNewUser(
             nickname: nickname,
             email: user.email ?? '',
             photoUrl: user.photoURL,
-            dateOfBirth: '',
           ),
         )
         // The device token is only saved once there is a profile.
@@ -175,51 +175,140 @@ class LoginController extends Notifier<AuthFormState> {
 final loginControllerProvider =
     NotifierProvider<LoginController, AuthFormState>(LoginController.new);
 
+enum SignUpResult {
+  /// The reason is in [AuthFormState.error].
+  failed,
+  done,
+
+  /// The account is ready, but its photo couldn't be saved.
+  doneWithoutPhoto,
+}
+
+/// The email belongs to an account with another password, or without one.
+class _EmailTakenException implements Exception {
+  const _EmailTakenException();
+}
+
 class SignUpController extends Notifier<AuthFormState> {
   @override
   AuthFormState build() => const AuthFormState();
 
-  Future<bool> signUp({
+  /// Longest wait for a profile write.
+  static const _saveLimit = Duration(seconds: 15);
+  static const _uploadLimit = Duration(seconds: 30);
+
+  /// Creates the login, then the profile straight away, and only then uploads
+  /// the photo: whatever goes wrong with it, the account is complete.
+  Future<SignUpResult> signUp({
     required String name,
     required String nickname,
     required String email,
     required String password,
-    required String dateOfBirth,
     XFile? photo,
   }) async {
     state = const AuthFormState(loading: true);
+    final auth = ref.read(authRepositoryProvider);
+    final users = ref.read(userRepositoryProvider);
     try {
-      final authRepo = ref.read(authRepositoryProvider);
-      await authRepo.signUp(email, password);
-      final uid = authRepo.uid;
+      final isNew = await _createLogin(auth, email, password);
+      final uid = auth.uid;
       if (uid == null) throw Exception('Signed up, but no UID');
+      final profile = UserProfile(
+        uid: uid,
+        name: name,
+        nickname: nickname,
+        email: email,
+      );
 
-      // Upload photo and save profile BEFORE reporting success, matching
-      // the Kotlin app's SignUpViewModel.signUp().
-      String? photoUrl;
-      if (photo != null) {
-        photoUrl = await ref.read(cloudinaryServiceProvider).uploadImage(photo);
+      if (isNew) {
+        await _saveProfile(users, profile);
+      } else {
+        final created = await users
+            .createIfMissing(profile)
+            .timeout(_saveLimit);
+        if (!created) {
+          state = const AuthFormState();
+          return SignUpResult.done;
+        }
+        _registerDevice();
       }
 
-      await ref
-          .read(userRepositoryProvider)
-          .saveUser(
-            UserProfile(
-              uid: uid,
-              name: name,
-              nickname: nickname,
-              email: email,
-              photoUrl: photoUrl,
-              dateOfBirth: dateOfBirth,
-            ),
-          );
-      // The device token is only saved once there is a profile.
-      unawaited(ref.read(notificationServiceProvider).registerIfNeeded());
-
+      final photoSaved =
+          photo == null || await _savePhoto(users, uid, photo);
       state = const AuthFormState();
-      return true;
+      return photoSaved ? SignUpResult.done : SignUpResult.doneWithoutPhoto;
+    } on _EmailTakenException {
+      state = const AuthFormState(
+        error: 'This email already has an account. Log in instead.',
+      );
+    } on TimeoutException {
+      state = const AuthFormState(
+        error: "Couldn't connect. Check your internet and try again.",
+      );
     } catch (e) {
       state = AuthFormState(error: _authErrorMessage(e));
+    }
+    return SignUpResult.failed;
+  }
+
+  /// Returns false when the login existed already, probably from a sign-up that
+  /// was cut short, and is now signed in with the same password.
+  Future<bool> _createLogin(
+    AuthRepository auth,
+    String email,
+    String password,
+  ) async {
+    try {
+      await auth.signUp(email, password);
+      return true;
+    } on FirebaseAuthException catch (e) {
+      if (e.code != 'email-already-in-use') rethrow;
+    }
+    try {
+      await auth.signIn(email, password);
+      return false;
+    } on FirebaseAuthException catch (e) {
+      const wrongPassword = {
+        'wrong-password',
+        'invalid-credential',
+        'invalid-login-credentials',
+      };
+      if (wrongPassword.contains(e.code)) throw const _EmailTakenException();
+      rethrow;
+    }
+  }
+
+  Future<void> _saveProfile(UserRepository users, UserProfile profile) async {
+    final save = users.saveUser(profile);
+    // Even when the save only gets through after the time limit.
+    save.then((_) => _registerDevice()).ignore();
+    try {
+      await save.timeout(_saveLimit);
+    } on TimeoutException {
+      // Firestore has it queued, and the app already sees it.
+      developer.log('Profile save is still pending', name: 'GiftQuest');
+    }
+  }
+
+  /// The device token is only saved once there is a profile.
+  void _registerDevice() =>
+      ref.read(notificationServiceProvider).registerIfNeeded().ignore();
+
+  /// Never throws. Returns whether the photo is on the profile.
+  Future<bool> _savePhoto(UserRepository users, String uid, XFile photo) async {
+    try {
+      final url = await ref
+          .read(cloudinaryServiceProvider)
+          .uploadImage(photo)
+          .timeout(_uploadLimit);
+      if (url == null) return false;
+      await users
+          .setPhotoUrl(uid, url)
+          // Queued by Firestore, like the profile.
+          .timeout(_saveLimit, onTimeout: () {});
+      return true;
+    } catch (e) {
+      developer.log('Saving the profile photo failed: $e', name: 'GiftQuest');
       return false;
     }
   }

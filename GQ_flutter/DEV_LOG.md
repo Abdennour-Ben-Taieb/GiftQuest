@@ -4,6 +4,38 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## Half-created accounts
+
+A sign-up cut short could leave a login without a `users/{uid}` profile: the photo was uploaded before the profile was saved, and trying again only said that the email was taken.
+
+- `lib/providers/auth_providers.dart` — `signUp` now creates the login, saves the profile without a photo, then uploads the photo (30s at most) and updates only `photoUrl`. It waits 15s at most for the profile, which Firestore keeps queued; a real error is still shown. A photo problem never fails the sign-up: Home opens with a snackbar.
+- **Trying again** — if the email is taken, it signs in with the same password and creates the profile if the server has none. An existing profile isn't touched. A wrong password says "This email already has an account. Log in instead."
+- `lib/main.dart`, `lib/services/missing_profile.dart` (new) — if all 4 login checks (about 15 seconds) say the login exists and the profile is still missing, a basic one is created from the Google name or the email. Not earlier, because deleting an account removes the profile shortly before the login. A single failed check means no repair until the app is reopened. It also waits while a sign-up is running, since that has the real name.
+- `lib/repositories/user_repository.dart` — `createIfMissing` (a transaction, so it can't overwrite a profile) and `setPhotoUrl`. Both go through `AccountWrites`.
+- `lib/screens/signup_screen.dart` — no way back while the account is being created.
+
+A transaction isn't queued offline, unlike the first save. So when trying again gets no answer within 15 seconds, it shows "Couldn't connect" instead of opening Home.
+
+### Verification
+`flutter analyze` → no issues found. `test/sign_up_test.dart` and `test/missing_profile_test.dart` (new) → 22 passed; they use stand-ins for Firebase, so the transaction and the repair in `main.dart` are untested. The old `test/widget_test.dart` wasn't run. APK not built, not run.
+
+---
+
+## Date of birth removed
+
+It was collected at sign-up but never used, so the app no longer asks for it or saves it.
+
+- `lib/screens/signup_screen.dart` — the row, its picker and the check that blocked sign-up without a date are gone.
+- `lib/providers/auth_providers.dart`, `lib/models/user_profile.dart` — the parameter and the field are gone. Profiles that still have a `dateOfBirth` load as before; the value is ignored.
+- `tool/admin` (`schema.mjs`, `actions.mjs`, `test-accounts.mjs`) — removed from the profile form, new profiles and the test accounts.
+
+Values already in the database are not deleted. The admin panel shows them under "Other fields (JSON)". The live Firestore rules aren't in the repo, so it is unchecked whether they require `dateOfBirth` when a profile is created; if they do, sign-up fails.
+
+### Verification
+`flutter analyze` → no issues found. The admin files pass `node --check`. APK not built, app and admin panel not run.
+
+---
+
 ## The partner's wishes come from the Worker
 
 The guesser's phone used to read the partner's wishes from Firestore, which downloaded the answers. It now gets a list from the Worker (`wishes`, live, unchanged here) without names, notes, photos or prices until a wish is won. Nothing in the app reads a partner's `items` any more, so the Firestore rules can refuse it. The guesser's plays and wins still come from Firestore.

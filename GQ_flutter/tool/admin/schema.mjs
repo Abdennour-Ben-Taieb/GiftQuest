@@ -25,7 +25,6 @@ export const collections = {
       name: { type: 'text' },
       nickname: { type: 'text' },
       email: { type: 'text', readOnly: true },
-      dateOfBirth: { type: 'text', label: 'Date of birth (YYYY-MM-DD)' },
       photoUrl: { type: 'text', label: 'Photo URL' },
       linkedWith: { type: 'account', readOnly: true, label: 'Partner' },
       notificationsOn: { type: 'bool', label: 'Notifications on (blank = on)' },

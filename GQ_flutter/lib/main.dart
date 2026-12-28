@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
+import 'models/user_profile.dart';
 import 'providers/auth_providers.dart';
 import 'providers/partner_wishes_provider.dart';
 import 'providers/user_providers.dart';
@@ -12,6 +14,7 @@ import 'repositories/auth_repository.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/splash_screen.dart';
+import 'services/missing_profile.dart';
 import 'services/notification_service.dart';
 import 'theme.dart';
 
@@ -80,6 +83,14 @@ class _MyAppState extends ConsumerState<MyApp> {
     ref.listenManual(_profileMissingProvider, (_, missing) {
       if (missing) _checkLogin();
     }, fireImmediately: true);
+    // _checkLogin leaves the profile to a sign-up under way. If that ended
+    // without one, check again.
+    ref.listenManual(signUpControllerProvider.select((s) => s.loading), (
+      _,
+      loading,
+    ) {
+      if (!loading && ref.read(_profileMissingProvider)) _checkLogin();
+    });
     _lifecycle = AppLifecycleListener(
       onShow: _reloadPartnerWishes,
       onResume: () {
@@ -131,28 +142,47 @@ class _MyAppState extends ConsumerState<MyApp> {
 
   /// A missing profile can mean that the account was deleted: from another
   /// phone, or while the app was closed. Firebase would only notice when the ID
-  /// token expires, up to an hour later. A new account has no profile yet
-  /// either, but its login exists, so nothing happens then.
+  /// token expires, up to an hour later. It can also mean that a sign-up was
+  /// cut short, and then the profile is created here.
   Future<void> _checkLogin() async {
     if (_checkingLogin) return;
     _checkingLogin = true;
     try {
       final auth = ref.read(authRepositoryProvider);
       final writes = ref.read(accountWritesProvider);
+      final users = ref.read(userRepositoryProvider);
+      final notifications = ref.read(notificationServiceProvider);
       final uid = auth.uid;
-      // The login is deleted last, a moment after the profile.
-      for (var i = 0; i < 4; i++) {
-        if (i > 0) await Future<void>.delayed(const Duration(seconds: 5));
-        if (!mounted || uid == null || auth.uid != uid || writes.closed) return;
-        if (!ref.read(_profileMissingProvider)) return;
-        final login = await auth.checkLogin();
-        if (login != LoginStatus.gone) continue;
+      if (uid == null) return;
+      final login = await explainMissingProfile(
+        stillMissing: () =>
+            mounted &&
+            auth.uid == uid &&
+            !writes.closed &&
+            ref.read(_profileMissingProvider),
+        checkLogin: auth.checkLogin,
+      );
+      if (login == LoginStatus.gone) {
         // Unless Firebase just signed out by itself. Leads to _onSignedOut.
         if (auth.uid == uid && !writes.closed) {
           await auth.signOut(accountDeleted: true);
         }
         return;
       }
+      if (login != LoginStatus.exists) return;
+      // A sign-up under way creates a better one, from its form.
+      if (ref.read(signUpControllerProvider).loading) return;
+      final user = auth.currentUser;
+      await users.createIfMissing(
+        UserProfile.basic(
+          uid: uid,
+          email: user?.email,
+          displayName: user?.displayName,
+        ),
+      );
+      await notifications.registerIfNeeded();
+    } catch (e) {
+      developer.log('Repairing the account failed: $e', name: 'GiftQuest');
     } finally {
       _checkingLogin = false;
     }

@@ -7,7 +7,7 @@
 // run() gets a `change` (see history.mjs). Write only through it, and the
 // whole action becomes one step that can be undone.
 import { randomInt } from 'node:crypto';
-import { Timestamp } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { auth, db } from './firebase.mjs';
 import { collections } from './schema.mjs';
 import { testAccounts } from './test-accounts.mjs';
@@ -17,7 +17,7 @@ const user = (uid) => db.collection('users').doc(uid);
 
 const blankProfile = (uid, p) => ({
   uid, name: p.name ?? '', nickname: p.nickname ?? '', email: p.email, photoUrl: null,
-  dateOfBirth: p.dateOfBirth ?? '', linkedWith: null, myShareCode: null,
+  linkedWith: null, myShareCode: null,
   pendingPairRequestTo: null, pendingPairRequestFrom: null,
 });
 
@@ -133,6 +133,21 @@ export const actions = {
       }
       change.label = `Reset test accounts (${mode})`;
       return `Test accounts are ready (${mode})`;
+    },
+  },
+
+  removeBirthDates: {
+    label: 'Remove birth dates',
+    scope: 'global',
+    confirm: 'Removes the saved date of birth from every profile. The app no longer uses it.',
+    async run(change) {
+      let count = 0;
+      for (const doc of (await db.collection('users').get()).docs) {
+        if (!('dateOfBirth' in doc.data())) continue;
+        await change.update(doc.ref, { dateOfBirth: FieldValue.delete() });
+        count += 1;
+      }
+      return count ? `Removed from ${count} profile(s)` : 'No birth dates left';
     },
   },
 

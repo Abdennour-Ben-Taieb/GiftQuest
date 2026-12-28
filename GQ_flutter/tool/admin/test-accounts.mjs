@@ -8,7 +8,7 @@ const day = (offset) => {
 
 export const testAccounts = () => [
   {
-    email: 'abdelnourbentaieb+1@gmail.com', name: 'Test One', nickname: 'One', dateOfBirth: '2002-01-01',
+    email: 'abdelnourbentaieb+1@gmail.com', name: 'Test One', nickname: 'One',
     wishes: [
       { title: 'Headphones', category: '📱 Tech & Gadgets', price: 250, hint: 'You wear them, and they make noise.' },
       { title: 'Chocolate', category: '🍫 Food & Treats', price: 12.5, hint: 'Sweet and brown.' },
@@ -19,7 +19,7 @@ export const testAccounts = () => [
     ],
   },
   {
-    email: 'abdelnourbentaieb+2@gmail.com', name: 'Test Two', nickname: 'Two', dateOfBirth: '2002-02-02',
+    email: 'abdelnourbentaieb+2@gmail.com', name: 'Test Two', nickname: 'Two',
     wishes: [
       { title: 'Guitar', category: '🎮 Gaming & Entertainment', price: 400, hint: 'It has six strings.' },
       { title: 'Coffee mug', category: '🏠 Home & Living', price: 15, currency: 'USD', hint: 'You drink from it in the morning.' },
