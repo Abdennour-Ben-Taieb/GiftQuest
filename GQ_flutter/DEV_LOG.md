@@ -4,6 +4,21 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## Fonts are bundled
+
+Fredoka and Schibsted Grotesk were downloaded by `google_fonts` on first launch, so a first launch offline showed a fallback font. They now ship with the app, from `assets/fonts/`.
+
+- `pubspec.yaml` — both families declared: Fredoka 600 and 700; Schibsted Grotesk 400, 500, 600, 700 and 400 italic. `google_fonts` is removed, and 15 packages only it needed left `pubspec.lock`; no other version changed.
+- `lib/theme.dart` — the text themes use the bundled families. Sizes, weights and colors are unchanged. `ThemeData.fontFamily` is Schibsted Grotesk, so text without a theme style uses it too.
+- `lib/main.dart` — both OFL licenses are registered with `LicenseRegistry`. The app has no license page yet, so users can't see them.
+
+Text can look slightly different: `google_fonts` loaded only the regular files here, and bolder text was thickened artificially. It now uses the real medium, semibold, bold and italic files.
+
+### Verification
+`flutter analyze` → no issues found. APK not built, not run.
+
+---
+
 ## Half-created accounts
 
 A sign-up cut short could leave a login without a `users/{uid}` profile: the photo was uploaded before the profile was saved, and trying again only said that the email was taken.

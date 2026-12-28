@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
@@ -18,8 +20,21 @@ import 'services/missing_profile.dart';
 import 'services/notification_service.dart';
 import 'theme.dart';
 
+/// The licenses of the bundled fonts, for Flutter's license page.
+Stream<LicenseEntry> _fontLicenses() async* {
+  yield LicenseEntryWithLineBreaks(
+    ['Fredoka'],
+    await rootBundle.loadString('assets/fonts/OFL-Fredoka.txt'),
+  );
+  yield LicenseEntryWithLineBreaks(
+    ['Schibsted Grotesk'],
+    await rootBundle.loadString('assets/fonts/OFL-SchibstedGrotesk.txt'),
+  );
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(_fontLicenses);
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 /// "Sunset Pop" design tokens. This is the single source of truth for
 /// color/typography — screens should read from [Theme.of(context)]
@@ -106,8 +105,8 @@ ThemeData buildAppTheme() {
   );
 
   final baseText = ThemeData(brightness: Brightness.dark).textTheme;
-  final bodyText = GoogleFonts.schibstedGroteskTextTheme(baseText);
-  final headingText = GoogleFonts.fredokaTextTheme(baseText);
+  final bodyText = baseText.apply(fontFamily: 'Schibsted Grotesk');
+  final headingText = baseText.apply(fontFamily: 'Fredoka');
 
   final textTheme = bodyText.copyWith(
     displayLarge: headingText.displayLarge?.copyWith(
@@ -138,6 +137,7 @@ ThemeData buildAppTheme() {
     brightness: Brightness.dark,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: colorScheme.surface,
+    fontFamily: 'Schibsted Grotesk',
     textTheme: textTheme,
     extensions: const [StickerTheme.defaults],
     appBarTheme: AppBarTheme(

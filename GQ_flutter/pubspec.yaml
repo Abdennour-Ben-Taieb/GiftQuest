@@ -42,7 +42,6 @@ dependencies:
   image_picker: ^1.2.3
   http: ^1.6.0
   http_parser: ^4.1.2
-  google_fonts: ^8.2.1
   flutter_svg: ^2.3.0
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.1.2
@@ -74,6 +73,29 @@ flutter:
 
   assets:
     - assets/icon/
+    - assets/fonts/OFL-Fredoka.txt
+    - assets/fonts/OFL-SchibstedGrotesk.txt
+
+  fonts:
+    - family: Fredoka
+      fonts:
+        - asset: assets/fonts/Fredoka-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Fredoka-Bold.ttf
+          weight: 700
+    - family: Schibsted Grotesk
+      fonts:
+        - asset: assets/fonts/SchibstedGrotesk-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/SchibstedGrotesk-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/SchibstedGrotesk-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/SchibstedGrotesk-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/SchibstedGrotesk-Italic.ttf
+          weight: 400
+          style: italic
 
   # To add assets to your application, add an assets section, like this:
   # assets:
