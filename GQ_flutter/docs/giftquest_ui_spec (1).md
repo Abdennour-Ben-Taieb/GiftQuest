@@ -16,7 +16,8 @@ core tabs.
 **Layout (top to bottom):**
 
 1. **Header row** — app/user label on the left, avatar or profile icon
-   (32dp circle) on the right.
+   (32dp circle) on the right. Tapping it opens a sheet with
+   "Edit profile" (disabled until the profile has loaded) and "Sign out".
 2. **Segmented tab control** — two segments, equal width, rounded
    container, active segment has a filled/raised background:
    - `my wishes`
@@ -202,6 +203,28 @@ doc and Sunset Pop tokens without a separate design mockup:
   unlink partner, logout, and last a red "Delete account". Bordered
   rows per the CDS "dense lists: bordered rows, not rounded-rect cards"
   convention, consistent with the rest of the app.
+
+## Edit profile screen
+
+Opened from the sheet behind Home's profile picture, not from Settings.
+
+1. **Header** — back arrow + "Edit profile".
+2. **Photo** — the sign-up avatar; tap to pick a new one, which is
+   previewed. "Remove photo" below it, only when there is a photo.
+3. **Name and Nickname** — prefilled, both required, 40 characters at
+   most. Under Nickname: "This is what your partner sees."
+4. **Email** — plain text, not editable.
+5. **Save** — enabled once something changed and both names are filled in.
+
+**States:**
+- Saving → spinner in the button, no way back, fields locked.
+- Success → Home, with "Profile updated."
+- Photo upload failed → the names are saved and the old photo stays:
+  Home, with "Saved, but the photo didn't upload." If the photo was the
+  only change, the screen stays open to try again.
+- Failure, or no answer within 15 seconds → the screen stays, with what
+  was typed.
+- Going back with unsaved changes → "Discard changes?"
 
 ## Delete account screen
 

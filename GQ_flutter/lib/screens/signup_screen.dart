@@ -55,6 +55,8 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
   Future<void> _pickPhoto() async {
     final file = await ImagePicker().pickImage(
       source: ImageSource.gallery,
+      maxWidth: 1024,
+      maxHeight: 1024,
       imageQuality: 85,
     );
     if (file != null) setState(() => _photo = file);

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/user_profile.dart';
 import '../services/account_writes.dart';
+import '../utils/profile_changes.dart';
 
 class UserRepository {
   UserRepository({
@@ -35,6 +36,20 @@ class UserRepository {
   Future<void> setPhotoUrl(String uid, String photoUrl) async {
     await _writes.run(
       () => _fs.collection('users').doc(uid).update({'photoUrl': photoUrl}),
+    );
+  }
+
+  /// Writes only the fields that differ, so the rest of the profile, such as
+  /// the partner link, is never touched.
+  Future<void> updateProfile(
+    String uid, {
+    required ProfileFields before,
+    required ProfileFields after,
+  }) async {
+    final changes = changedProfileFields(before, after);
+    if (changes.isEmpty) return;
+    await _writes.run(
+      () => _fs.collection('users').doc(uid).update(changes),
     );
   }
 

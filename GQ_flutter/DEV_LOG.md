@@ -4,6 +4,37 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## Slow or failed photo uploads
+
+- `lib/screens/edit_profile_screen.dart` — "Uploading photo…" shows under Save, and after 8 seconds "Still uploading. Your connection looks slow."
+- **Failed saves** now show in a card above Save, styled like the sign-up error, until the user changes something or saves again. The screen scrolls to it if needed. "No response yet" uses the same card in neutral colors, and also says so if the photo didn't upload. Snackbars are only used once the screen has closed.
+- **Smaller uploads:** picked photos are scaled down to fit 1024 x 1024 for profiles (`signup_screen.dart`, `edit_profile_screen.dart`) and 1600 x 1600 for wishes (`add_edit_gift_screen.dart`). Photos already uploaded keep their size.
+
+### Verification
+`flutter analyze` → no issues found. `test/profile_changes_test.dart` and `test/missing_profile_test.dart` → all passed; they don't cover this screen. APK not built, not run.
+
+---
+
+## Edit profile
+
+Name, nickname and photo can now be changed after signing up. The screen opens from the sheet behind Home's profile picture.
+
+- `lib/screens/edit_profile_screen.dart` (new) — filled once from the profile it is opened with, so later updates don't overwrite the typing. A new photo is uploaded first (30s at most), then everything is saved in one write (15s at most).
+- `lib/utils/profile_changes.dart` (new) — `changedProfileFields` decides which fields to write.
+- `lib/repositories/user_repository.dart` — `updateProfile`, an `update()` through `AccountWrites`, so the partner link isn't touched. A removed photo is saved as `photoUrl: null`.
+- `lib/screens/home_screen.dart` — the "Edit profile" row, disabled until the profile has loaded.
+- **Only the photo changed and it didn't upload:** nothing was saved, so the screen stays open with "The photo didn't upload. Try again."
+- **No answer within 15 seconds:** Firestore keeps the write queued, so those changes count as saved: Save is disabled until something else changes, and going back doesn't ask.
+
+Home and Settings read the same live profile, so they update by themselves. Settings shows the name but has no photo.
+
+A replaced or removed photo stays on Cloudinary. Deleting the account later doesn't remove it, because the Worker only knows the photo in the current profile.
+
+### Verification
+`flutter analyze` → no issues found. `test/profile_changes_test.dart` (new) → 10 passed. The screen and the Firestore write are untested. APK not built, not run.
+
+---
+
 ## Fonts are bundled
 
 Fredoka and Schibsted Grotesk were downloaded by `google_fonts` on first launch, so a first launch offline showed a fallback font. They now ship with the app, from `assets/fonts/`.

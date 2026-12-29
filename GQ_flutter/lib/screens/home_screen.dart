@@ -20,6 +20,7 @@ import '../widgets/periodic_rebuild.dart';
 import '../widgets/pill_toggle.dart';
 import '../widgets/sticker.dart';
 import 'add_edit_gift_screen.dart';
+import 'edit_profile_screen.dart';
 import 'guess_chat_screen.dart';
 import 'login_screen.dart';
 import 'pairing_screen.dart';
@@ -90,6 +91,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Consumer(
+              builder: (_, ref, _) {
+                final me = ref.watch(myProfileStreamProvider).value;
+                return ListTile(
+                  leading: const Icon(Icons.edit_outlined),
+                  title: const Text('Edit profile'),
+                  enabled: me != null,
+                  onTap: me == null
+                      ? null
+                      : () {
+                          Navigator.of(sheetContext).pop();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => EditProfileScreen(profile: me),
+                            ),
+                          );
+                        },
+                );
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.logout),
               title: const Text('Sign out'),

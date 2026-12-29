@@ -131,6 +131,8 @@ class _AddEditGiftScreenState extends ConsumerState<AddEditGiftScreen> {
   Future<void> _pickPhoto() async {
     final file = await ImagePicker().pickImage(
       source: ImageSource.gallery,
+      maxWidth: 1600,
+      maxHeight: 1600,
       imageQuality: 85,
     );
     if (file != null) setState(() => _newPhoto = file);
