@@ -100,7 +100,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final state = ref.watch(loginControllerProvider);
     final scheme = Theme.of(context).colorScheme;
     final canSubmit =
-        _emailController.text.isNotEmpty && _passwordController.text.isNotEmpty;
+        _emailController.text.trim().isNotEmpty &&
+        _passwordController.text.isNotEmpty;
 
     return Scaffold(
       body: Column(

@@ -4,6 +4,19 @@ Running log of the GiftQuest Flutter rebuild (port of `../GiftQuest`, the Kotlin
 
 ---
 
+## Real tests for Login and Sign up
+
+`test/widget_test.dart` was still Flutter's counter template and always failed. It now has 6 tests of the two screens, with the app's theme and no Firebase: when "Log In" and "Create Account" are enabled, that "Sign Up" opens the sign-up screen, and that there is no date of birth field.
+
+They use a 360 x 800 screen and the bundled fonts, because the default test font is much wider than the real ones. Anything that overflows fails the test.
+
+**Bug fixed:** on Login, an email of only spaces enabled "Log In", but tapping it did nothing, because the email was trimmed only after the tap. `lib/screens/login_screen.dart` now trims it in `canSubmit` too, and a test covers it.
+
+### Verification
+`flutter analyze` → no issues found. `flutter test` → all 38 tests passed. The spaces test failed before the fix. On a 160-wide screen the first 5 tests fail with overflow errors, as they should. APK not built, not run.
+
+---
+
 ## Slow or failed photo uploads
 
 - `lib/screens/edit_profile_screen.dart` — "Uploading photo…" shows under Save, and after 8 seconds "Still uploading. Your connection looks slow."
